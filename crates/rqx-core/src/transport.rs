@@ -121,7 +121,7 @@ impl From<&TransportConfig> for reqwest::ClientBuilder {
         // Turn off reqwest's redirect handler since we do it with more granular control
         // in Client.
         client_builder = client_builder.redirect(reqwest::redirect::Policy::none());
-        client_builder = client_builder.cookie_store(true);
+        client_builder = client_builder.cookie_store(false);
         client_builder
     }
 }

@@ -1,13 +1,15 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-
 use std::time::{Duration, Instant};
-use tokio::sync::Mutex as TokioMutex;
+
+use http::HeaderMap;
+use reqwest::cookie::CookieStore as _;
+use reqwest::header::{COOKIE, SET_COOKIE};
+use reqwest_cookie_store::{CookieStore, CookieStoreMutex};
 use url::Url;
 
 use crate::auth::Auth;
 use crate::error::*;
-
 use crate::redirect::{Redirect, RedirectPolicy};
 use crate::request::Request;
 use crate::request_components::body::RequestBody;
@@ -56,15 +58,20 @@ impl ClientConfig {
 pub struct Client {
     transport: Transport,
     config: ClientConfig,
-    cookies: Arc<TokioMutex<HashMap<String, String>>>,
+    cookies: Arc<CookieStoreMutex>,
 }
 
 impl Client {
-    pub fn new(transport: Transport, config: ClientConfig) -> Self {
+    pub fn new(
+        transport: Transport,
+        config: ClientConfig,
+        // TODO: take in cookies as an arg
+    ) -> Self {
+        let cookies = Arc::new(CookieStoreMutex::new(CookieStore::default()));
         Self {
             transport,
             config,
-            cookies: Arc::new(TokioMutex::new(HashMap::new())),
+            cookies,
         }
     }
 
@@ -79,11 +86,17 @@ impl Client {
             .unwrap_or(DEFAULT_TIMEOUT)
     }
 
-    /// Sync snapshot of the cookie jar — safe to call from any context.
-    /// Uses blocking_lock since pyclass `#[getter]`s are called from sync
-    /// Python attribute access, never from inside an async future.
     pub fn cookies_snapshot(&self) -> HashMap<String, String> {
-        self.cookies.blocking_lock().clone()
+        // Recovering on poison avoids forcing every `.cookies` property access in Python to be fallible
+        let store = self
+            .cookies
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        store
+            .iter_unexpired()
+            .map(|c| (c.name().to_owned(), c.value().to_owned()))
+            .collect()
     }
 
     pub fn redirects(&self) -> RedirectPolicy {
@@ -95,7 +108,7 @@ impl Client {
         let follow_redirects = request
             .follow_redirects
             .unwrap_or(self.config.redirects.follow);
-        let executable_request = self.build(request)?;
+        let executable_request = self.build_executable_request(request)?;
         self.send(executable_request, follow_redirects)
             .await?
             .read()
@@ -107,7 +120,7 @@ impl Client {
         let follow_redirects = request
             .follow_redirects
             .unwrap_or(self.config.redirects.follow);
-        let executable_request = self.build(request)?;
+        let executable_request = self.build_executable_request(request)?;
         Ok(Unsent::new(
             self.clone(),
             executable_request,
@@ -115,7 +128,10 @@ impl Client {
         ))
     }
 
-    pub fn build(&self, request: Request) -> Result<reqwest::Request, RqxCoreError> {
+    pub fn build_executable_request(
+        &self,
+        request: Request,
+    ) -> Result<reqwest::Request, RqxCoreError> {
         let Request {
             method,
             url,
@@ -145,13 +161,26 @@ impl Client {
             }
         };
 
+        let url_cookies = self.cookies.cookies(&url);
+
         // Initialize reqwest's RequestBuilder
         let mut builder = self.transport.client.request(method, url);
 
-        // Apply headers if they exist
-        if let Some(headers) = headers {
-            builder = builder.headers(headers.inner);
-        };
+        match (headers, url_cookies) {
+            (Some(mut h), Some(c)) => {
+                h.inner.entry(COOKIE).or_insert_with(|| c);
+                builder = builder.headers(h.inner);
+            }
+            (Some(h), None) => {
+                builder = builder.headers(h.inner);
+            }
+            (None, Some(c)) => {
+                let mut h = HeaderMap::new();
+                h.insert(COOKIE, c);
+                builder = builder.headers(h);
+            }
+            _ => {}
+        }
 
         // Use current requests auth override, or client default.
         // Non-None override -> use Request's Auth.
@@ -205,12 +234,12 @@ impl Client {
         follow_redirects: bool,
     ) -> Result<PendingResponse, RqxCoreError> {
         let start_time = Instant::now();
-        let mut pending = if follow_redirects {
+        let mut pending: PendingResponse = if follow_redirects {
             self.follow_redirects(request).await?
         } else {
             self.transport.send(request).await?
         };
-        self.accumulate_cookies(&pending.parts.cookies).await;
+        self.accumulate_cookies(&pending);
         pending.parts.elapsed = start_time.elapsed();
         Ok(pending)
     }
@@ -218,14 +247,17 @@ impl Client {
     /// Merge response cookies into the jar. Skips the lock when the response
     /// has no cookies (the common case) so the jar is only a serialization
     /// point on responses that actually set cookies.
-    async fn accumulate_cookies(&self, resp_cookies: &HashMap<String, String>) {
-        if resp_cookies.is_empty() {
-            return;
+    fn accumulate_cookies(&self, pending_response: &PendingResponse) {
+        if pending_response.response.headers().contains_key(SET_COOKIE) {
+            self.cookies.set_cookies(
+                &mut pending_response
+                    .response
+                    .headers()
+                    .get_all(SET_COOKIE)
+                    .iter(),
+                pending_response.response.url(),
+            );
         }
-        self.cookies
-            .lock()
-            .await
-            .extend(resp_cookies.iter().map(|(k, v)| (k.clone(), v.clone())));
     }
 
     /// Follow the HTTP redirect chain. Returns the final hop with its body
@@ -248,16 +280,15 @@ impl Client {
             let outgoing_request = request.try_clone().ok_or_else(|| {
                 RqxCoreError::RequestError("Request body cannot be replayed".to_string())
             })?;
-            let mut hop = self.transport.send(outgoing_request).await?;
-            num_retries += hop.parts.num_retries;
-            retry_history.append(&mut hop.parts.retry_history);
-            let status = hop.parts.status_code;
+            let mut pending_response = self.transport.send(outgoing_request).await?;
+            num_retries += pending_response.parts.num_retries;
+            retry_history.append(&mut pending_response.parts.retry_history);
+            let status = pending_response.parts.status_code;
 
             if !(300..400).contains(&status) {
-                return Ok(hop.with_retries(num_retries, retry_history));
+                return Ok(pending_response.with_retries(num_retries, retry_history));
             }
-
-            self.accumulate_cookies(&hop.parts.cookies).await;
+            self.accumulate_cookies(&pending_response);
 
             if redirects_used + 1 >= self.config.redirects.max_redirects {
                 if self.config.redirects.raise_on_exceeded {
@@ -266,10 +297,10 @@ impl Client {
                         self.config.redirects.max_redirects
                     )));
                 }
-                return Ok(hop.with_retries(num_retries, retry_history));
+                return Ok(pending_response.with_retries(num_retries, retry_history));
             }
 
-            let location = hop
+            let location = pending_response
                 .parts
                 .headers
                 .get_first("location")
@@ -281,11 +312,21 @@ impl Client {
                 })?;
 
             // Drain the 3xx body to release the connection back to the pool.
-            hop.drain().await;
+            pending_response.drain().await;
 
             // Resolve against the hop that sent the Location, not the original URL.
             let new_url = Redirect::redirect_target(request.url(), &location)?;
-            request = Redirect::redirected_request(request, status, new_url);
+            request = Redirect::redirected_request(request, status, &new_url);
+
+            // at this point the cookie has been wiped off the request, so we need to
+            // add back our client cookie.
+            match self.cookies.cookies(&new_url) {
+                Some(c) => {
+                    request.headers_mut().entry(COOKIE).or_insert_with(|| c);
+                }
+                None => {}
+            }
+
             redirects_used += 1;
         }
     }
@@ -317,10 +358,10 @@ mod tests {
         )
         .unwrap();
 
-        let built = client.build(request).unwrap();
+        let executable_request = client.build_executable_request(request).unwrap();
 
         assert_eq!(
-            built.timeout(),
+            executable_request.timeout(),
             Some(&Duration::from_secs_f64(client.timeout_secs()))
         );
     }

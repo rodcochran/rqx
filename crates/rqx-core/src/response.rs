@@ -18,7 +18,7 @@ use crate::url::reference::UrlReference;
 /// the body into a `BufferedResponse`; stream responses take the live body as-is.
 pub struct PendingResponse {
     pub parts: ResponseParts,
-    response: Response,
+    pub response: Response,
 }
 
 impl PendingResponse {
