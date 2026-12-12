@@ -69,7 +69,7 @@ impl Redirect {
     pub fn redirected_request(
         mut request: reqwest::Request,
         status: u16,
-        url: Url,
+        url: &Url,
     ) -> reqwest::Request {
         let method_for_redirect = Self::redirect_method(request.method(), status);
         if method_for_redirect != request.method() {
@@ -80,12 +80,12 @@ impl Redirect {
         }
         request.headers_mut().remove(COOKIE);
 
-        if !Self::keeps_authorization(request.url(), &url) {
+        if !Self::keeps_authorization(request.url(), url) {
             request.headers_mut().remove(AUTHORIZATION);
         };
 
         *request.method_mut() = method_for_redirect;
-        *request.url_mut() = url;
+        *request.url_mut() = url.clone();
         request
     }
 }
