@@ -57,6 +57,36 @@ def test_backoff_no_jitter_is_deterministic(flaky_server):
     assert resp.status_code == 200
 
 
+def test_backoff_applies_after_connect_failures():
+    """A failed connection leaves no response, but the backoff still applies."""
+    retries = rqx.Retry(total=2, backoff_factor=0.1)
+    client = rqx.Client(transport=rqx.HTTPTransport(retries=retries))
+
+    start = time.perf_counter()
+    with pytest.raises(
+        rqx.MaxRetriesExceeded, match=r"\(2 connect, 0 read, 0 status\)"
+    ):
+        client.get(f"http://127.0.0.1:{_free_port()}/")
+
+    elapsed = time.perf_counter() - start
+    assert elapsed >= 0.3  # 0.1 + 0.2
+
+
+def test_backoff_applies_after_read_failures(flaky_server):
+    """Same as above, for a connection reset before any response."""
+    retries = rqx.Retry(total=2, backoff_factor=0.1)
+    client = rqx.Client(transport=rqx.HTTPTransport(retries=retries))
+
+    start = time.perf_counter()
+    with pytest.raises(
+        rqx.MaxRetriesExceeded, match=r"\(0 connect, 2 read, 0 status\)"
+    ):
+        client.get(f"{flaky_server}/reset?request_id=backoff_read_failures")
+
+    elapsed = time.perf_counter() - start
+    assert elapsed >= 0.3  # 0.1 + 0.2
+
+
 # ----- raise_on_status -----
 
 
