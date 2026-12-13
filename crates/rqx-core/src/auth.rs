@@ -1,5 +1,6 @@
 use base64::prelude::*;
-
+use percent_encoding::percent_decode_str;
+use reqwest::Url;
 use reqwest::header::HeaderValue;
 
 use crate::error::RqxCoreError;
@@ -45,5 +46,24 @@ impl Auth {
             }
             Auth::None => Ok(None),
         }
+    }
+
+    pub fn take_from_url(url: &mut Url) -> Result<Option<Self>, RqxCoreError> {
+        if url.username().is_empty() && url.password().is_none() {
+            return Ok(None);
+        }
+
+        let decode = |part: &str| percent_decode_str(part).decode_utf8_lossy().into_owned();
+        let username = decode(url.username());
+        let password = url.password().map(decode).unwrap_or_default();
+
+        url.set_username("").map_err(|_| {
+            RqxCoreError::InvalidArgument("Could not remove the username from the URL".to_string())
+        })?;
+        url.set_password(None).map_err(|_| {
+            RqxCoreError::InvalidArgument("Could not remove the password from the URL".to_string())
+        })?;
+
+        Ok(Some(Self::Basic { username, password }))
     }
 }

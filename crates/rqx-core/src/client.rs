@@ -155,6 +155,10 @@ impl Client {
             }
         };
 
+        // Get the user and password from a URL-based login.
+        // This also strips the URL of the user and password.
+        let url_login = Auth::take_from_url(&mut url)?;
+
         let mut executable_request = reqwest::Request::new(method, url);
 
         if let Some(h) = headers {
@@ -169,6 +173,15 @@ impl Client {
             executable_request
                 .headers_mut()
                 .append(AUTHORIZATION, auth_header);
+        } else {
+            if let Some(url_auth) = url_login
+                && let Some(auth_header) = url_auth.header_value()?
+            {
+                executable_request
+                    .headers_mut()
+                    .entry(AUTHORIZATION)
+                    .or_insert(auth_header);
+            }
         }
 
         if let Some(content_type) = body.content_type() {
