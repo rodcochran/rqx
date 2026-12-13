@@ -10,7 +10,7 @@ use reqwest::header::{COOKIE, SET_COOKIE};
 use reqwest_cookie_store::{CookieStore, CookieStoreMutex};
 use serde_urlencoded;
 
-use crate::auth::{Auth, basic_auth};
+use crate::auth::Auth;
 use crate::error::*;
 use crate::redirect::{Redirect, RedirectPolicy};
 use crate::request::Request;
@@ -166,49 +166,29 @@ impl Client {
         let url_cookies = self.cookies.cookies(&url);
         let mut executable_request = reqwest::Request::new(method, url);
 
-        match (headers, url_cookies) {
-            (Some(mut h), Some(c)) => {
-                h.inner.entry(COOKIE).or_insert_with(|| c);
-                crate::headers::replace_headers(executable_request.headers_mut(), h.inner);
-            }
-            (Some(h), None) => {
-                crate::headers::replace_headers(executable_request.headers_mut(), h.inner);
-            }
-            (None, Some(c)) => {
-                let mut h = HeaderMap::new();
-                h.insert(COOKIE, c);
-                crate::headers::replace_headers(executable_request.headers_mut(), h);
-            }
-            _ => {}
+        if let Some(h) = headers {
+            *executable_request.headers_mut() = h.inner;
+        }
+
+        if let Some(c) = url_cookies {
+            executable_request.headers_mut().entry(COOKIE).or_insert(c);
         }
 
         // Use current requests auth override, or client default.
         // Non-None override -> use Request's Auth.
         // If Requests, auth is explicitly Auth::None, this request uses no Auth.
         // Empty override -> client default.
-        match auth.as_ref().unwrap_or(&self.config.auth) {
-            Auth::None => {}
-            Auth::Basic { username, password } => {
-                let mut auth_header = basic_auth(username, Some(password));
-                auth_header.set_sensitive(true);
-                executable_request
-                    .headers_mut()
-                    .append(AUTHORIZATION, auth_header);
-            }
-            Auth::Bearer(token) => {
-                let mut bearer_token = HeaderValue::from_str(&format!("Bearer {token}"))?;
-                bearer_token.set_sensitive(true);
-                executable_request
-                    .headers_mut()
-                    .append(AUTHORIZATION, bearer_token);
-            }
-        };
+        if let Some(auth_header) = auth.as_ref().unwrap_or(&self.config.auth).header_value()? {
+            executable_request
+                .headers_mut()
+                .append(AUTHORIZATION, auth_header);
+        }
 
         match body {
             RequestBody::Content(c) => *executable_request.body_mut() = Some(c.into()),
             RequestBody::Form(f) => {
                 let body = serde_urlencoded::to_string(f).map_err(|e| {
-                    RqxCoreError::InvalidArgument(format!("Could not parse form body, {}", e))
+                    RqxCoreError::InvalidArgument(format!("Could not serialize form body, {}", e))
                 })?;
                 executable_request
                     .headers_mut()
@@ -220,7 +200,7 @@ impl Client {
             }
             RequestBody::Json(j) => {
                 let body = serde_json::to_vec(&j).map_err(|e| {
-                    RqxCoreError::InvalidArgument(format!("Could not parse json body, {}", e))
+                    RqxCoreError::InvalidArgument(format!("Could not serialize json body, {}", e))
                 })?;
                 executable_request
                     .headers_mut()

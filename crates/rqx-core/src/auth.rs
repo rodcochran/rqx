@@ -1,7 +1,4 @@
-use base64::prelude::BASE64_STANDARD;
-use base64::write::EncoderWriter;
-use std::fmt;
-use std::io::Write;
+use base64::prelude::*;
 
 use reqwest::header::HeaderValue;
 
@@ -32,24 +29,21 @@ impl Auth {
             )),
         }
     }
-}
 
-/// Vendored from reqwest util
-pub fn basic_auth<U, P>(username: U, password: Option<P>) -> HeaderValue
-where
-    U: fmt::Display,
-    P: fmt::Display,
-{
-    let mut buf = b"Basic ".to_vec();
-    {
-        let mut encoder = EncoderWriter::new(&mut buf, &BASE64_STANDARD);
-        let _ = write!(encoder, "{username}:");
-        if let Some(password) = password {
-            let _ = write!(encoder, "{password}");
+    pub fn header_value(&self) -> Result<Option<HeaderValue>, RqxCoreError> {
+        match self {
+            Auth::Basic { username, password } => {
+                let encoded = BASE64_STANDARD.encode(format!("{username}:{password}"));
+                let mut value = HeaderValue::try_from(format!("Basic {encoded}"))?;
+                value.set_sensitive(true);
+                Ok(Some(value))
+            }
+            Auth::Bearer(token) => {
+                let mut bearer_token = HeaderValue::from_str(&format!("Bearer {token}"))?;
+                bearer_token.set_sensitive(true);
+                Ok(Some(bearer_token))
+            }
+            Auth::None => Ok(None),
         }
     }
-    let mut header = HeaderValue::from_maybe_shared(bytes::Bytes::from(buf))
-        .expect("base64 is always valid HeaderValue");
-    header.set_sensitive(true);
-    header
 }
