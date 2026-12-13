@@ -7,7 +7,6 @@ use tokio::sync::Semaphore;
 use crate::error::*;
 use crate::http::protocol::HttpVersionConfig;
 use crate::http::tls::VerifyConfig;
-use crate::response::PendingResponse;
 use crate::retry::Retry;
 use crate::timeout::Timeout;
 

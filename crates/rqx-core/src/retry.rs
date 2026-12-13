@@ -116,14 +116,22 @@ impl Retry {
         }
     }
 
-    pub fn calculate_backoff_for_resp(&self, resp: &reqwest::Response, attempt_num: i32) -> f32 {
+    pub fn calculate_backoff_for_resp(
+        &self,
+        resp: Option<&reqwest::Response>,
+        attempt_num: i32,
+    ) -> f32 {
         let retry_after: f32 = if self.respect_retry_after_header {
-            resp.headers()
-                .get("retry-after")
-                .and_then(|v| v.to_str().ok())
-                .map(String::from)
-                .and_then(|v| v.parse::<f32>().ok())
-                .unwrap_or(0.0)
+            if let Some(r) = resp {
+                r.headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .map(String::from)
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(0.0)
+            } else {
+                0.0
+            }
         } else {
             0.0
         };

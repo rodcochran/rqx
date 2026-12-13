@@ -350,11 +350,11 @@ impl Client {
 
             // Apply backoff so that concurrent requests dont all hammer the same
             // request again
-            if let Some(cr) = &current_response {
-                if attempt > 0 {
-                    let backoff_time = retry.calculate_backoff_for_resp(cr, attempt);
-                    tokio::time::sleep(Duration::from_secs_f32(backoff_time)).await
-                }
+
+            if attempt > 0 {
+                let backoff_time =
+                    retry.calculate_backoff_for_resp(current_response.as_ref(), attempt);
+                tokio::time::sleep(Duration::from_secs_f32(backoff_time)).await
             }
 
             // Drain the previous attempt's body to release the connection back
