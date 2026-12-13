@@ -2,13 +2,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use http::HeaderMap;
+use http::{HeaderMap, HeaderValue};
+use reqwest::Url;
 use reqwest::cookie::CookieStore as _;
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use reqwest::header::{COOKIE, SET_COOKIE};
 use reqwest_cookie_store::{CookieStore, CookieStoreMutex};
-use url::Url;
+use serde_urlencoded;
 
-use crate::auth::Auth;
+use crate::auth::{Auth, basic_auth};
 use crate::error::*;
 use crate::redirect::{Redirect, RedirectPolicy};
 use crate::request::Request;
@@ -162,22 +164,20 @@ impl Client {
         };
 
         let url_cookies = self.cookies.cookies(&url);
-
-        // Initialize reqwest's RequestBuilder
-        let mut builder = self.transport.client.request(method, url);
+        let mut executable_request = reqwest::Request::new(method, url);
 
         match (headers, url_cookies) {
             (Some(mut h), Some(c)) => {
                 h.inner.entry(COOKIE).or_insert_with(|| c);
-                builder = builder.headers(h.inner);
+                crate::headers::replace_headers(executable_request.headers_mut(), h.inner);
             }
             (Some(h), None) => {
-                builder = builder.headers(h.inner);
+                crate::headers::replace_headers(executable_request.headers_mut(), h.inner);
             }
             (None, Some(c)) => {
                 let mut h = HeaderMap::new();
                 h.insert(COOKIE, c);
-                builder = builder.headers(h);
+                crate::headers::replace_headers(executable_request.headers_mut(), h);
             }
             _ => {}
         }
@@ -189,30 +189,50 @@ impl Client {
         match auth.as_ref().unwrap_or(&self.config.auth) {
             Auth::None => {}
             Auth::Basic { username, password } => {
-                builder = builder.basic_auth(username, Some(password));
+                let mut auth_header = basic_auth(username, Some(password));
+                auth_header.set_sensitive(true);
+                executable_request
+                    .headers_mut()
+                    .append(AUTHORIZATION, auth_header);
             }
             Auth::Bearer(token) => {
-                builder = builder.bearer_auth(token);
+                let mut bearer_token = HeaderValue::from_str(&format!("Bearer {token}"))?;
+                bearer_token.set_sensitive(true);
+                executable_request
+                    .headers_mut()
+                    .append(AUTHORIZATION, bearer_token);
             }
         };
 
         match body {
-            RequestBody::Content(c) => {
-                builder = builder.body(c);
-            }
+            RequestBody::Content(c) => *executable_request.body_mut() = Some(c.into()),
             RequestBody::Form(f) => {
-                builder = builder.form(&f);
+                let body = serde_urlencoded::to_string(f).map_err(|e| {
+                    RqxCoreError::InvalidArgument(format!("Could not parse form body, {}", e))
+                })?;
+                executable_request
+                    .headers_mut()
+                    .entry(CONTENT_TYPE)
+                    .or_insert(HeaderValue::from_static(
+                        "application/x-www-form-urlencoded",
+                    ));
+                *executable_request.body_mut() = Some(body.into());
             }
             RequestBody::Json(j) => {
-                builder = builder.json(&j);
+                let body = serde_json::to_vec(&j).map_err(|e| {
+                    RqxCoreError::InvalidArgument(format!("Could not parse json body, {}", e))
+                })?;
+                executable_request
+                    .headers_mut()
+                    .entry(CONTENT_TYPE)
+                    .or_insert_with(|| HeaderValue::from_static("application/json"));
+                *executable_request.body_mut() = Some(body.into());
             }
             RequestBody::Empty => {}
         };
 
         let timeout = timeout.unwrap_or_else(|| self.timeout_secs());
-        builder = builder.timeout(Duration::from_secs_f64(timeout));
-
-        let executable_request = builder.build().map_err(RqxCoreError::from)?;
+        *executable_request.timeout_mut() = Some(Duration::from_secs_f64(timeout));
         Ok(executable_request)
     }
 

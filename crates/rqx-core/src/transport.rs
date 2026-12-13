@@ -128,7 +128,7 @@ impl From<&TransportConfig> for reqwest::ClientBuilder {
 
 #[derive(Clone)]
 pub struct Transport {
-    pub client: reqwest::Client,
+    client: reqwest::Client,
     pub config: TransportConfig,
     semaphore: Option<Arc<Semaphore>>,
 }

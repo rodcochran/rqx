@@ -1,3 +1,10 @@
+use base64::prelude::BASE64_STANDARD;
+use base64::write::EncoderWriter;
+use std::fmt;
+use std::io::Write;
+
+use reqwest::header::HeaderValue;
+
 use crate::error::RqxCoreError;
 
 #[derive(Clone, Default)]
@@ -25,4 +32,24 @@ impl Auth {
             )),
         }
     }
+}
+
+/// Vendored from reqwest util
+pub fn basic_auth<U, P>(username: U, password: Option<P>) -> HeaderValue
+where
+    U: fmt::Display,
+    P: fmt::Display,
+{
+    let mut buf = b"Basic ".to_vec();
+    {
+        let mut encoder = EncoderWriter::new(&mut buf, &BASE64_STANDARD);
+        let _ = write!(encoder, "{username}:");
+        if let Some(password) = password {
+            let _ = write!(encoder, "{password}");
+        }
+    }
+    let mut header = HeaderValue::from_maybe_shared(bytes::Bytes::from(buf))
+        .expect("base64 is always valid HeaderValue");
+    header.set_sensitive(true);
+    header
 }
