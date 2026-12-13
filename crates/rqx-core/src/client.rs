@@ -2,13 +2,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use http::{HeaderMap, HeaderValue};
 use reqwest::Url;
 use reqwest::cookie::CookieStore as _;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use reqwest::header::{COOKIE, SET_COOKIE};
 use reqwest_cookie_store::{CookieStore, CookieStoreMutex};
-use serde_urlencoded;
 
 use crate::auth::Auth;
 use crate::error::*;
@@ -185,31 +183,17 @@ impl Client {
         }
 
         match body {
-            RequestBody::Content(c) => *executable_request.body_mut() = Some(c.into()),
-            RequestBody::Form(f) => {
-                let body = serde_urlencoded::to_string(f).map_err(|e| {
-                    RqxCoreError::InvalidArgument(format!("Could not serialize form body, {}", e))
-                })?;
-                executable_request
-                    .headers_mut()
-                    .entry(CONTENT_TYPE)
-                    .or_insert(HeaderValue::from_static(
-                        "application/x-www-form-urlencoded",
-                    ));
-                *executable_request.body_mut() = Some(body.into());
-            }
-            RequestBody::Json(j) => {
-                let body = serde_json::to_vec(&j).map_err(|e| {
-                    RqxCoreError::InvalidArgument(format!("Could not serialize json body, {}", e))
-                })?;
-                executable_request
-                    .headers_mut()
-                    .entry(CONTENT_TYPE)
-                    .or_insert_with(|| HeaderValue::from_static("application/json"));
-                *executable_request.body_mut() = Some(body.into());
-            }
             RequestBody::Empty => {}
-        };
+            b => {
+                if let Some(content_type) = b.content_type() {
+                    executable_request
+                        .headers_mut()
+                        .entry(CONTENT_TYPE)
+                        .or_insert(content_type);
+                }
+                *executable_request.body_mut() = b.into_reqwest_body()?;
+            }
+        }
 
         let timeout = timeout.unwrap_or_else(|| self.timeout_secs());
         *executable_request.timeout_mut() = Some(Duration::from_secs_f64(timeout));
