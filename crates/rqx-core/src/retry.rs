@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::time::Duration;
 
 const DEFAULT_TOTAL_RETRIES: i32 = 3;
 const DEFAULT_BACKOFF_FACTOR: f32 = 0.0;
@@ -138,14 +137,21 @@ impl Retry {
 
         let mut calculated_backoff = self.backoff_factor * 2_f32.powi(attempt_num - 1);
         // Apply jitter to spread out retries from many concurrent clients.
-        // Multiplier: (1 + uniform(-jitter, +jitter)) — so jitter=0.5 means
-        // backoff varies ±50% from the deterministic value.
+        // Multiplier: (1 + uniform(-jitter, +jitter))
+        // so jitter=0.5 means that backoff varies ±50% from the deterministic value.
         if self.backoff_jitter > 0.0 {
             let jitter = rand::random::<f32>() * 2.0 - 1.0; // [-1, 1)
-            calculated_backoff =
-                (calculated_backoff * (1.0 + jitter * self.backoff_jitter)).max(0.0);
+            let jitter_factor = 1.0 + jitter * self.backoff_jitter;
+            calculated_backoff = (calculated_backoff * jitter_factor).max(0.0);
         }
-        let backoff_time = f32::min(f32::max(calculated_backoff, retry_after), self.backoff_max);
-        backoff_time
+        // Our computed backoff vs what the server told us to wait.
+        // For this request, we should go with whichever is higher.
+        // Thereby, we respect the retry-after header and our own concurrency controls.
+        let requested_backoff_time = f32::max(calculated_backoff, retry_after);
+
+        // If the user wants control over backoff, they can set a max for it.
+        // We'll respect that by taking the smaller of the per-request calculation and
+        // what the user wants.
+        f32::min(requested_backoff_time, self.backoff_max)
     }
 }
