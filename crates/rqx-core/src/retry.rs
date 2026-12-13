@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::time::Duration;
 
 const DEFAULT_TOTAL_RETRIES: i32 = 3;
 const DEFAULT_BACKOFF_FACTOR: f32 = 0.0;
@@ -113,5 +114,30 @@ impl Retry {
             FailureKind::Read => used.read < self.read,
             FailureKind::Status => used.status < self.status,
         }
+    }
+
+    pub fn calculate_backoff_for_resp(&self, resp: &reqwest::Response, attempt_num: i32) -> f32 {
+        let retry_after: f32 = if self.respect_retry_after_header {
+            resp.headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .map(String::from)
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(0.0)
+        } else {
+            0.0
+        };
+
+        let mut calculated_backoff = self.backoff_factor * 2_f32.powi(attempt_num - 1);
+        // Apply jitter to spread out retries from many concurrent clients.
+        // Multiplier: (1 + uniform(-jitter, +jitter)) — so jitter=0.5 means
+        // backoff varies ±50% from the deterministic value.
+        if self.backoff_jitter > 0.0 {
+            let jitter = rand::random::<f32>() * 2.0 - 1.0; // [-1, 1)
+            calculated_backoff =
+                (calculated_backoff * (1.0 + jitter * self.backoff_jitter)).max(0.0);
+        }
+        let backoff_time = f32::min(f32::max(calculated_backoff, retry_after), self.backoff_max);
+        backoff_time
     }
 }

@@ -12,8 +12,8 @@ use crate::auth::Auth;
 use crate::error::*;
 use crate::redirect::{Redirect, RedirectPolicy};
 use crate::request::Request;
-use crate::request_components::body::RequestBody;
 use crate::response::{BufferedResponse, PendingResponse};
+use crate::retry::{FailureKind, Retry, RetryCounts};
 use crate::streaming::context::Unsent;
 use crate::timeout::Timeout;
 use crate::transport::Transport;
@@ -49,9 +49,6 @@ impl ClientConfig {
 // ────────────────────────────────────────────────────────────────────────
 // Client — shared pure-Rust core for PyClient and PyAsyncClient.
 //
-// Cookies use Arc<TokioMutex> so both pyclass wrappers share this type.
-// TokioMutex::blocking_lock() is safe from the sync side, which calls from
-// outside any tokio runtime.
 // ────────────────────────────────────────────────────────────────────────
 
 #[derive(Clone)]
@@ -128,10 +125,7 @@ impl Client {
         ))
     }
 
-    pub fn build_executable_request(
-        &self,
-        request: Request,
-    ) -> Result<reqwest::Request, RqxCoreError> {
+    fn build_executable_request(&self, request: Request) -> Result<reqwest::Request, RqxCoreError> {
         let Request {
             method,
             url,
@@ -182,18 +176,13 @@ impl Client {
                 .append(AUTHORIZATION, auth_header);
         }
 
-        match body {
-            RequestBody::Empty => {}
-            b => {
-                if let Some(content_type) = b.content_type() {
-                    executable_request
-                        .headers_mut()
-                        .entry(CONTENT_TYPE)
-                        .or_insert(content_type);
-                }
-                *executable_request.body_mut() = b.into_reqwest_body()?;
-            }
+        if let Some(content_type) = body.content_type() {
+            executable_request
+                .headers_mut()
+                .entry(CONTENT_TYPE)
+                .or_insert(content_type);
         }
+        *executable_request.body_mut() = body.into_reqwest_body()?;
 
         let timeout = timeout.unwrap_or_else(|| self.timeout_secs());
         *executable_request.timeout_mut() = Some(Duration::from_secs_f64(timeout));
@@ -221,11 +210,30 @@ impl Client {
         let mut pending: PendingResponse = if follow_redirects {
             self.follow_redirects(request).await?
         } else {
-            self.transport.send(request).await?
+            self.old_transport_send(request).await?
         };
         self.accumulate_cookies(&pending);
         pending.parts.elapsed = start_time.elapsed();
         Ok(pending)
+    }
+
+    pub async fn old_transport_send(
+        &self,
+        request: reqwest::Request,
+    ) -> Result<PendingResponse, RqxCoreError> {
+        if let Some(retry) = &self.transport.config.retry_config {
+            self.send_with_retries(request, retry).await
+        } else {
+            Ok(PendingResponse::new(self.send_raw(request).await?))
+        }
+    }
+
+    /// Single attempt, no retries.
+    async fn send_raw(&self, request: reqwest::Request) -> Result<reqwest::Response, RqxCoreError> {
+        self.transport
+            .execute(request)
+            .await
+            .map_err(RqxCoreError::from)
     }
 
     /// Merge response cookies into the jar. Skips the lock when the response
@@ -264,7 +272,7 @@ impl Client {
             let outgoing_request = request.try_clone().ok_or_else(|| {
                 RqxCoreError::RequestError("Request body cannot be replayed".to_string())
             })?;
-            let mut pending_response = self.transport.send(outgoing_request).await?;
+            let mut pending_response = self.old_transport_send(outgoing_request).await?;
             num_retries += pending_response.parts.num_retries;
             retry_history.append(&mut pending_response.parts.retry_history);
             let status = pending_response.parts.status_code;
@@ -304,14 +312,125 @@ impl Client {
 
             // at this point the cookie has been wiped off the request, so we need to
             // add back our client cookie.
-            match self.cookies.cookies(&new_url) {
-                Some(c) => {
-                    request.headers_mut().entry(COOKIE).or_insert_with(|| c);
-                }
-                None => {}
+            if let Some(c) = self.cookies.cookies(&new_url) {
+                request.headers_mut().entry(COOKIE).or_insert_with(|| c);
             }
 
             redirects_used += 1;
+        }
+    }
+
+    /// The retry state machine.
+    async fn send_with_retries(
+        &self,
+        request: reqwest::Request,
+        retry: &Retry,
+    ) -> Result<PendingResponse, RqxCoreError> {
+        // Operates on raw reqwest::Response throughout — reading status and
+        // retry-after directly from response headers without acquiring the GIL.
+        // The body stays unread for the caller. Mirrors the redirect-loop fix from https://github.com/rodcochran/rqx/issues/93.
+        let is_retryable_method = retry.allowed_methods.contains(request.method().as_str());
+        let total_timeout: f64 = retry.total_timeout.unwrap_or(f64::INFINITY);
+
+        let mut used = RetryCounts::default();
+        let mut retry_history: Vec<(String, f64)> = Vec::new();
+        let mut current_response: Option<reqwest::Response> = None;
+
+        let start_time = Instant::now();
+
+        loop {
+            let attempt = used.total;
+
+            if start_time.elapsed().as_secs_f64() > total_timeout {
+                return Err(RqxCoreError::MaxRetriesExceeded(format!(
+                    "total timeout of {}s exceeded after {} retries",
+                    total_timeout, attempt,
+                )));
+            }
+
+            // Apply backoff so that concurrent requests dont all hammer the same
+            // request again
+            if let Some(cr) = &current_response {
+                if attempt > 0 {
+                    let backoff_time = retry.calculate_backoff_for_resp(cr, attempt);
+                    tokio::time::sleep(Duration::from_secs_f32(backoff_time)).await
+                }
+            }
+
+            // Drain the previous attempt's body to release the connection back
+            // to the pool before issuing the next request. Required because we
+            // hold raw Response across iterations; PyResponse wrapping would
+            // have drained implicitly via response.bytes().await.
+            if let Some(old) = current_response.take() {
+                let _ = old.bytes().await;
+            }
+
+            let attempt_start = Instant::now();
+
+            let new_request = request.try_clone().ok_or_else(|| {
+                RqxCoreError::RequestError(
+                    "Streaming request bodies cannot be replayed".to_string(),
+                )
+            })?;
+
+            let failure = match self.transport.execute(new_request).await {
+                Ok(resp) => {
+                    if !is_retryable_method {
+                        return Ok(PendingResponse::new(resp));
+                    }
+
+                    let status = resp.status().as_u16();
+                    let attempt_elapsed = attempt_start.elapsed().as_millis() as f64;
+                    if attempt > 0 {
+                        retry_history.push((status.to_string(), attempt_elapsed));
+                    }
+
+                    if !retry.status_forcelist.contains(&status) {
+                        return Ok(PendingResponse::new(resp)
+                            .with_retries(used.total as u32, retry_history));
+                    }
+
+                    current_response = Some(resp);
+                    FailureKind::Status
+                }
+                Err(e) => {
+                    let kind = FailureKind::from_request_error(&e);
+                    let err = RqxCoreError::from(e);
+                    if !is_retryable_method {
+                        return Err(err);
+                    }
+                    let attempt_elapsed = attempt_start.elapsed().as_millis() as f64;
+                    if attempt > 0 {
+                        retry_history.push((format!("{}", err), attempt_elapsed));
+                    }
+                    current_response = None;
+                    kind
+                }
+            };
+
+            if !retry.allows_another(failure, &used) {
+                break;
+            }
+            used.record(failure);
+        }
+
+        let exhausted = format!(
+            "max retries exceeded after {} retries ({} connect, {} read, {} status)",
+            used.total, used.connect, used.read, used.status
+        );
+        match current_response {
+            Some(cr) => {
+                // When status_forcelist matched and retries were exhausted:
+                // raise_on_status=true (default) → raise MaxRetriesExceeded
+                // raise_on_status=false → return the failing response so the
+                //   caller can inspect status_code / headers / body.
+                let status = cr.status().as_u16();
+                if retry.status_forcelist.contains(&status) && retry.raise_on_status {
+                    return Err(RqxCoreError::MaxRetriesExceeded(exhausted));
+                }
+                Ok(PendingResponse::new(cr).with_retries(used.total as u32, retry_history))
+            }
+            None => Err(RqxCoreError::MaxRetriesExceeded(exhausted)),
         }
     }
 }
@@ -335,7 +454,7 @@ mod tests {
             UrlReference::parse("http://example.test/").unwrap(),
             None,
             None,
-            RequestBody::Empty,
+            crate::request_components::RequestBody::Empty,
             None,
             None,
             None,
