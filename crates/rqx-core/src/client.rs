@@ -155,15 +155,10 @@ impl Client {
             }
         };
 
-        let url_cookies = self.cookies.cookies(&url);
         let mut executable_request = reqwest::Request::new(method, url);
 
         if let Some(h) = headers {
             *executable_request.headers_mut() = h.inner;
-        }
-
-        if let Some(c) = url_cookies {
-            executable_request.headers_mut().entry(COOKIE).or_insert(c);
         }
 
         // Use current requests auth override, or client default.
@@ -210,45 +205,45 @@ impl Client {
         let mut pending: PendingResponse = if follow_redirects {
             self.follow_redirects(request).await?
         } else {
-            self.old_transport_send(request).await?
+            self.send_request(request).await?
         };
-        self.accumulate_cookies(&pending);
         pending.parts.elapsed = start_time.elapsed();
         Ok(pending)
     }
 
-    pub async fn old_transport_send(
+    pub async fn send_request(
         &self,
         request: reqwest::Request,
     ) -> Result<PendingResponse, RqxCoreError> {
         if let Some(retry) = &self.transport.config.retry_config {
             self.send_with_retries(request, retry).await
         } else {
-            Ok(PendingResponse::new(self.send_raw(request).await?))
+            Ok(PendingResponse::new(self.send_once(request).await?))
         }
     }
 
-    /// Single attempt, no retries.
-    async fn send_raw(&self, request: reqwest::Request) -> Result<reqwest::Response, RqxCoreError> {
-        self.transport
-            .execute(request)
-            .await
-            .map_err(RqxCoreError::from)
+    /// Lowest level the client goes.
+    /// Retries and redirects alike optoinally add a cookie, send the request,
+    /// and then accumulate response cookies.
+    async fn send_once(
+        &self,
+        mut request: reqwest::Request,
+    ) -> Result<reqwest::Response, reqwest::Error> {
+        if let Some(c) = self.cookies.cookies(request.url()) {
+            request.headers_mut().entry(COOKIE).or_insert(c);
+        }
+        let response = self.transport.execute(request).await?;
+        self.accumulate_cookies(&response);
+        Ok(response)
     }
 
     /// Merge response cookies into the jar. Skips the lock when the response
     /// has no cookies (the common case) so the jar is only a serialization
     /// point on responses that actually set cookies.
-    fn accumulate_cookies(&self, pending_response: &PendingResponse) {
-        if pending_response.response.headers().contains_key(SET_COOKIE) {
-            self.cookies.set_cookies(
-                &mut pending_response
-                    .response
-                    .headers()
-                    .get_all(SET_COOKIE)
-                    .iter(),
-                pending_response.response.url(),
-            );
+    fn accumulate_cookies(&self, resp: &reqwest::Response) {
+        if resp.headers().contains_key(SET_COOKIE) {
+            let cookie_headers = &mut resp.headers().get_all(SET_COOKIE).iter();
+            self.cookies.set_cookies(cookie_headers, resp.url());
         }
     }
 
@@ -272,7 +267,7 @@ impl Client {
             let outgoing_request = request.try_clone().ok_or_else(|| {
                 RqxCoreError::RequestError("Request body cannot be replayed".to_string())
             })?;
-            let mut pending_response = self.old_transport_send(outgoing_request).await?;
+            let mut pending_response = self.send_request(outgoing_request).await?;
             num_retries += pending_response.parts.num_retries;
             retry_history.append(&mut pending_response.parts.retry_history);
             let status = pending_response.parts.status_code;
@@ -280,7 +275,6 @@ impl Client {
             if !(300..400).contains(&status) {
                 return Ok(pending_response.with_retries(num_retries, retry_history));
             }
-            self.accumulate_cookies(&pending_response);
 
             if redirects_used + 1 >= self.config.redirects.max_redirects {
                 if self.config.redirects.raise_on_exceeded {
@@ -309,13 +303,6 @@ impl Client {
             // Resolve against the hop that sent the Location, not the original URL.
             let new_url = Redirect::redirect_target(request.url(), &location)?;
             request = Redirect::redirected_request(request, status, &new_url);
-
-            // at this point the cookie has been wiped off the request, so we need to
-            // add back our client cookie.
-            if let Some(c) = self.cookies.cookies(&new_url) {
-                request.headers_mut().entry(COOKIE).or_insert_with(|| c);
-            }
-
             redirects_used += 1;
         }
     }
@@ -373,7 +360,7 @@ impl Client {
                 )
             })?;
 
-            let failure = match self.transport.execute(new_request).await {
+            let failure = match self.send_once(new_request).await {
                 Ok(resp) => {
                     if !is_retryable_method {
                         return Ok(PendingResponse::new(resp));
