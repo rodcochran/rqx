@@ -262,6 +262,16 @@ class FlakyServerHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
 
+        # /cookies/gate — 503 that sets `gate=open`, until that cookie is sent back.
+        if path == "/cookies/gate":
+            is_open = "gate=open" in self.headers.get("Cookie", "")
+            self.send_response(200 if is_open else 503)
+            if not is_open:
+                self.send_header("Set-Cookie", "gate=open")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
         # /echo-url/<anything> — echo the path and query exactly as received.
         # Property tests generate URLs under this prefix so they never fall
         # into the flaky default below.
