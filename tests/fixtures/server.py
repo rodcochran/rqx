@@ -407,7 +407,7 @@ class FlakyServerHandler(BaseHTTPRequestHandler):
             return
 
         # /not-modified — emits a 304 with NO Location header. Used to test
-        # that resp.is_redirect is False on a 3xx that can't be followed.
+        # that resp.has_redirect_location is False on a 3xx that can't be followed.
         if path == "/not-modified":
             self.send_response(304)
             self.send_header("Content-Length", "0")

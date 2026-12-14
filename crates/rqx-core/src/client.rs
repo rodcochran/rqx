@@ -285,10 +285,7 @@ impl Client {
             retry_history.append(&mut pending_response.parts.retry_history);
             let status = pending_response.parts.status_code;
 
-            let should_follow = matches!(status, 301 | 302 | 303 | 307 | 308)
-                && pending_response.parts.headers.contains("location");
-
-            if !should_follow {
+            if !pending_response.parts.has_redirect_location() {
                 return Ok(pending_response.with_retries(num_retries, retry_history));
             }
 

@@ -545,6 +545,11 @@ impl PyStreamResponse {
     }
 
     #[getter]
+    fn has_redirect_location(&self) -> bool {
+        self.parts.has_redirect_location()
+    }
+
+    #[getter]
     fn is_client_error(&self) -> bool {
         self.parts.is_client_error()
     }
@@ -854,6 +859,11 @@ impl PyAsyncStreamResponse {
     #[getter]
     fn is_redirect(&self) -> bool {
         self.parts.is_redirect()
+    }
+
+    #[getter]
+    fn has_redirect_location(&self) -> bool {
+        self.parts.has_redirect_location()
     }
 
     #[getter]

@@ -140,6 +140,11 @@ impl PyResponse {
     }
 
     #[getter]
+    fn has_redirect_location(&self) -> bool {
+        self.inner.parts.has_redirect_location()
+    }
+
+    #[getter]
     fn is_client_error(&self) -> bool {
         self.inner.parts.is_client_error()
     }

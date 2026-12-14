@@ -138,6 +138,10 @@ impl ResponseParts {
     }
 
     pub fn is_redirect(&self) -> bool {
+        (300..400).contains(&self.status_code)
+    }
+
+    pub fn has_redirect_location(&self) -> bool {
         matches!(self.status_code, 301 | 302 | 303 | 307 | 308) && self.headers.contains("location")
     }
 
