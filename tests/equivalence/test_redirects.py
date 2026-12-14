@@ -83,6 +83,123 @@ def test_redirect_loop_raises_too_many_redirects(lib, flaky_server):
         )
 
 
+@pytest.mark.parametrize("max_redirects,num_redirects", [(1, 1), (3, 2), (3, 3)])
+def test_chain_within_max_redirects_is_followed(
+    lib, flaky_server, max_redirects, num_redirects
+):
+    """https://github.com/rodcochran/rqx/issues/206"""
+    resp = lib.client(follow_redirects=True, max_redirects=max_redirects).get(
+        f"{flaky_server}/redirect-chain/{num_redirects}"
+    )
+    assert resp.status_code == 200
+    assert str(resp.url) == f"{flaky_server}/redirect-chain/0"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("max_redirects,num_redirects", [(1, 1), (3, 2), (3, 3)])
+async def test_chain_within_max_redirects_is_followed_async(
+    lib, flaky_server, max_redirects, num_redirects
+):
+    async with lib.async_client(
+        follow_redirects=True, max_redirects=max_redirects
+    ) as client:
+        resp = await client.get(f"{flaky_server}/redirect-chain/{num_redirects}")
+    assert resp.status_code == 200
+    assert str(resp.url) == f"{flaky_server}/redirect-chain/0"
+
+
+@pytest.mark.parametrize("max_redirects,num_redirects", [(1, 1), (3, 2), (3, 3)])
+def test_chain_within_max_redirects_is_followed_when_streaming(
+    lib, flaky_server, max_redirects, num_redirects
+):
+    client = lib.client(follow_redirects=True, max_redirects=max_redirects)
+    with client.stream("GET", f"{flaky_server}/redirect-chain/{num_redirects}") as resp:
+        assert resp.status_code == 200
+        assert str(resp.url) == f"{flaky_server}/redirect-chain/0"
+
+
+@pytest.mark.parametrize("max_redirects,num_redirects", [(0, 1), (1, 2), (3, 4)])
+def test_chain_past_max_redirects_raises(
+    lib, flaky_server, max_redirects, num_redirects
+):
+    client = lib.client(follow_redirects=True, max_redirects=max_redirects)
+    with pytest.raises(lib.module.TooManyRedirects):
+        client.get(f"{flaky_server}/redirect-chain/{num_redirects}")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("max_redirects,num_redirects", [(0, 1), (1, 2), (3, 4)])
+async def test_chain_past_max_redirects_raises_async(
+    lib, flaky_server, max_redirects, num_redirects
+):
+    async with lib.async_client(
+        follow_redirects=True, max_redirects=max_redirects
+    ) as client:
+        with pytest.raises(lib.module.TooManyRedirects):
+            await client.get(f"{flaky_server}/redirect-chain/{num_redirects}")
+
+
+@pytest.mark.parametrize("max_redirects,num_redirects", [(0, 1), (1, 2), (3, 4)])
+def test_chain_past_max_redirects_raises_when_streaming(
+    lib, flaky_server, max_redirects, num_redirects
+):
+    client = lib.client(follow_redirects=True, max_redirects=max_redirects)
+    with pytest.raises(lib.module.TooManyRedirects), client.stream(
+        "GET", f"{flaky_server}/redirect-chain/{num_redirects}"
+    ):
+        pass
+
+
+def test_default_limit_follows_twenty_redirects(lib, flaky_server):
+    client = lib.client(follow_redirects=True)
+    assert client.get(f"{flaky_server}/redirect-chain/20").status_code == 200
+    with pytest.raises(lib.module.TooManyRedirects):
+        client.get(f"{flaky_server}/redirect-chain/21")
+
+
+@pytest.mark.parametrize("status", [300, 301, 302, 303, 304, 307, 308])
+def test_3xx_without_location_is_returned(lib, flaky_server, status):
+    resp = lib.client(follow_redirects=True).get(f"{flaky_server}/no-location/{status}")
+    assert resp.status_code == status
+
+
+@pytest.mark.asyncio
+async def test_3xx_without_location_is_returned_async(lib, flaky_server):
+    async with lib.async_client(follow_redirects=True) as client:
+        resp = await client.get(f"{flaky_server}/no-location/304")
+    assert resp.status_code == 304
+
+
+def test_3xx_without_location_is_returned_when_streaming(lib, flaky_server):
+    client = lib.client(follow_redirects=True)
+    with client.stream("GET", f"{flaky_server}/no-location/304") as resp:
+        assert resp.status_code == 304
+
+
+def test_3xx_without_location_does_not_count_as_a_redirect(lib, flaky_server):
+    """With no redirects left, a 304 is still a normal response."""
+    resp = lib.client(follow_redirects=True, max_redirects=0).get(
+        f"{flaky_server}/no-location/304"
+    )
+    assert resp.status_code == 304
+
+
+@pytest.mark.parametrize("status", [300, 304])
+def test_300_and_304_are_not_followed_even_with_a_location(lib, flaky_server, status):
+    resp = lib.client(follow_redirects=True).get(f"{flaky_server}/redirect/{status}")
+    assert resp.status_code == status
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "latin-1"])
+def test_non_ascii_location_is_followed(lib, flaky_server, encoding):
+    """An unescaped é in Location is percent-encoded as UTF-8 in the next request."""
+    resp = lib.client(follow_redirects=True).get(
+        f"{flaky_server}/redirect-non-ascii/{encoding}"
+    )
+    assert resp.status_code == 200
+    assert str(resp.url) == f"{flaky_server}/echo-url/caf%C3%A9"
+
+
 @pytest.mark.rqx_diverges(
     issue=ISSUE_116,
     reason="rqx drops Content-Type along with the body on a 301/302/303 downgrade; httpx keeps the header",

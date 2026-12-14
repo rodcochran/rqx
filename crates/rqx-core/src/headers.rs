@@ -1,7 +1,9 @@
-use http::header::{HeaderMap, HeaderName, HeaderValue};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
+
+use http::header::{HeaderMap, HeaderName, HeaderValue};
 
 use crate::error::*;
 
@@ -48,8 +50,8 @@ impl Headers {
 
     /// Return the first value matching `key` (case-insensitive). Used by
     /// Rust-side code that just wants a single header for internal logic.
-    pub fn get_first(&self, key: &str) -> Option<&str> {
-        self.inner.get(key)?.to_str().ok()
+    pub fn get_first(&self, key: &str) -> Option<Cow<'_, str>> {
+        self.inner.get(key).map(Self::decode_value)
     }
 
     /// Every value for `key`, joined with `, ` the way httpx presents them.
@@ -110,6 +112,14 @@ impl Headers {
             .iter()
             .map(|(k, v)| (k.as_str().to_string(), v.to_str().unwrap_or("").to_string()))
             .collect()
+    }
+
+    /// UTF-8 when valid, otherwise Latin-1, like httpx.
+    fn decode_value(value: &HeaderValue) -> Cow<'_, str> {
+        match std::str::from_utf8(value.as_bytes()) {
+            Ok(text) => Cow::Borrowed(text),
+            Err(_) => Cow::Owned(value.as_bytes().iter().map(|&b| b as char).collect()),
+        }
     }
 }
 

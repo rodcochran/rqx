@@ -323,6 +323,32 @@ class FlakyServerHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
+        # /redirect-chain/<n> — n redirects in a row, then a 200 at /redirect-chain/0.
+        if path.startswith("/redirect-chain/"):
+            remaining = int(path.removeprefix("/redirect-chain/"))
+            if remaining > 0:
+                self._redirect(302, f"/redirect-chain/{remaining - 1}")
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        # /redirect-non-ascii/<encoding> — 302 whose Location holds an unescaped é in
+        # that encoding. send_header writes latin-1, so decoding as latin-1 here puts
+        # the encoded bytes on the wire unchanged.
+        if path.startswith("/redirect-non-ascii/"):
+            encoding = path.removeprefix("/redirect-non-ascii/")
+            self._redirect(302, "/echo-url/café".encode(encoding).decode("latin-1"))
+            return
+
+        # /no-location/<status> — that status with no Location header.
+        if path.startswith("/no-location/"):
+            self.send_response(int(path.removeprefix("/no-location/")))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
         # /redirect-to-flaky — 302 to the flaky endpoint, preserving request_id.
         # Used to check that retry config still applies while following a
         # redirect chain. The Location is relative, so the client resolves it
