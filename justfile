@@ -26,7 +26,7 @@ test: build
     uv run pytest tests/ -n 8
 
 # Fixture-server tests only (no docker needed)
-test-unit:
+test-unit: build
     uv run pytest tests/unit -n 8
 
 # Starts httpbin in Docker via testcontainers (or set RQX_HTTPBIN_URL)

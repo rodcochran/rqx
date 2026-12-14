@@ -114,4 +114,44 @@ impl Retry {
             FailureKind::Status => used.status < self.status,
         }
     }
+
+    pub fn calculate_backoff_for_resp(
+        &self,
+        resp: Option<&reqwest::Response>,
+        attempt_num: i32,
+    ) -> f32 {
+        let retry_after: f32 = if self.respect_retry_after_header {
+            if let Some(r) = resp {
+                r.headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .map(String::from)
+                    .and_then(|v| v.parse::<f32>().ok())
+                    .unwrap_or(0.0)
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+
+        let mut calculated_backoff = self.backoff_factor * 2_f32.powi(attempt_num - 1);
+        // Apply jitter to spread out retries from many concurrent clients.
+        // Multiplier: (1 + uniform(-jitter, +jitter))
+        // so jitter=0.5 means that backoff varies ±50% from the deterministic value.
+        if self.backoff_jitter > 0.0 {
+            let jitter = rand::random::<f32>() * 2.0 - 1.0; // [-1, 1)
+            let jitter_factor = 1.0 + jitter * self.backoff_jitter;
+            calculated_backoff = (calculated_backoff * jitter_factor).max(0.0);
+        }
+        // Our computed backoff vs what the server told us to wait.
+        // For this request, we should go with whichever is higher.
+        // Thereby, we respect the retry-after header and our own concurrency controls.
+        let requested_backoff_time = f32::max(calculated_backoff, retry_after);
+
+        // If the user wants control over backoff, they can set a max for it.
+        // We'll respect that by taking the smaller of the per-request calculation and
+        // what the user wants.
+        f32::min(requested_backoff_time, self.backoff_max)
+    }
 }
