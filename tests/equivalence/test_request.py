@@ -5,10 +5,6 @@ import pytest
 ISSUE_116 = "https://github.com/rodcochran/rqx/issues/116"
 
 
-@pytest.mark.rqx_diverges(
-    issue=ISSUE_116,
-    reason="rqx sends non-ASCII header values as UTF-8 obs-text; httpx rejects them",
-)
 def test_non_ascii_header_value_is_rejected(lib, flaky_server):
     with pytest.raises(Exception):
         lib.client().get(f"{flaky_server}/echo-headers", headers={"X-T": "héllo"})
