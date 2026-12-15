@@ -3,7 +3,8 @@
 Mirrors httpx:
   - is_informational (1xx)
   - is_success (2xx)
-  - is_redirect (3xx AND has Location header)
+  - is_redirect (3xx)
+  - has_redirect_location (301, 302, 303, 307 or 308 with a Location header)
   - is_client_error (4xx)
   - is_server_error (5xx)
   - is_error (4xx or 5xx)
@@ -33,31 +34,27 @@ def test_is_success_true_on_200(flaky_server):
 
 
 # ---------------------------------------------------------------------------
-# 3xx — is_redirect requires Location header
+# 3xx — is_redirect, has_redirect_location
 # ---------------------------------------------------------------------------
 
 
-def test_is_redirect_true_when_location_present(flaky_server):
-    """302 with Location → is_redirect True (the followable case)."""
+def test_302_with_location_is_a_redirect_with_a_location(flaky_server):
     client = rqx.Client()
     resp = client.get(f"{flaky_server}/redirect-once")  # follow_redirects default False
     assert resp.status_code == 302
     assert resp.is_redirect is True
+    assert resp.has_redirect_location is True
     assert resp.is_success is False
     assert resp.is_error is False
 
 
-def test_is_redirect_false_on_304_without_location(flaky_server):
-    """A 3xx that carries no Location header is not classified as a redirect.
-
-    This is the httpx semantic that distinguishes is_redirect (the response
-    can be followed) from just-being-a-3xx-status. 304 Not Modified is the
-    canonical example.
-    """
+def test_304_without_location_is_a_redirect_without_a_location(flaky_server):
+    """is_redirect is the status range; has_redirect_location is whether it can be followed."""
     client = rqx.Client()
     resp = client.get(f"{flaky_server}/not-modified")
     assert resp.status_code == 304
-    assert resp.is_redirect is False
+    assert resp.is_redirect is True
+    assert resp.has_redirect_location is False
     assert resp.is_success is False
     assert resp.is_client_error is False
 

@@ -30,6 +30,67 @@ def test_unfollowed_redirect_is_a_redirect(lib, flaky_server):
     assert resp.headers["location"] == "/streamable"
 
 
+@pytest.mark.parametrize("status", [300, 301, 302, 303, 304, 307, 308])
+def test_every_3xx_is_a_redirect(lib, flaky_server, status):
+    client = lib.client(follow_redirects=False)
+    assert client.get(f"{flaky_server}/redirect/{status}").is_redirect is True
+    assert client.get(f"{flaky_server}/no-location/{status}").is_redirect is True
+
+
+@pytest.mark.parametrize(
+    "path,expected",
+    [
+        ("/redirect/300", False),
+        ("/redirect/301", True),
+        ("/redirect/302", True),
+        ("/redirect/303", True),
+        ("/redirect/304", False),
+        ("/redirect/307", True),
+        ("/redirect/308", True),
+        ("/no-location/302", False),
+        ("/no-location/304", False),
+        ("/streamable", False),
+    ],
+)
+def test_has_redirect_location(lib, flaky_server, path, expected):
+    """True only for a redirect that follow_redirects=True would follow."""
+    resp = lib.client(follow_redirects=False).get(f"{flaky_server}{path}")
+    assert resp.has_redirect_location is expected
+
+
+REDIRECT_PROPERTIES_BY_PATH = [
+    ("/redirect/302", True, True),
+    ("/redirect/304", True, False),
+    ("/no-location/304", True, False),
+    ("/streamable", False, False),
+]
+
+
+@pytest.mark.parametrize(
+    "path,is_redirect,has_redirect_location", REDIRECT_PROPERTIES_BY_PATH
+)
+def test_redirect_properties_when_streaming(
+    lib, flaky_server, path, is_redirect, has_redirect_location
+):
+    client = lib.client(follow_redirects=False)
+    with client.stream("GET", f"{flaky_server}{path}") as resp:
+        assert resp.is_redirect is is_redirect
+        assert resp.has_redirect_location is has_redirect_location
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path,is_redirect,has_redirect_location", REDIRECT_PROPERTIES_BY_PATH
+)
+async def test_redirect_properties_when_streaming_async(
+    lib, flaky_server, path, is_redirect, has_redirect_location
+):
+    async with lib.async_client(follow_redirects=False) as client:
+        async with client.stream("GET", f"{flaky_server}{path}") as resp:
+            assert resp.is_redirect is is_redirect
+            assert resp.has_redirect_location is has_redirect_location
+
+
 def test_client_error_classification(lib, flaky_server):
     resp = lib.client().delete(f"{flaky_server}/no-such-route")
     assert resp.status_code == 404

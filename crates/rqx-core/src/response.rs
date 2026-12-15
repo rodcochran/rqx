@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::str::FromStr;
 use std::time::Duration;
@@ -107,12 +108,12 @@ impl ResponseParts {
     /// no charset parameter, or names an encoding `encoding_rs` doesn't know.
     fn detect_encoding_from_headers(&self) -> Option<&'static Encoding> {
         let content_type_str = self.content_type()?;
-        let mime: Mime = Mime::from_str(content_type_str).ok()?;
+        let mime: Mime = Mime::from_str(&content_type_str).ok()?;
         let charset = mime.get_param(mime::CHARSET)?;
         Encoding::for_label(charset.as_str().as_bytes())
     }
 
-    pub fn content_type(&self) -> Option<&str> {
+    pub fn content_type(&self) -> Option<Cow<'_, str>> {
         self.headers.get_first("content-type")
     }
 
@@ -137,7 +138,11 @@ impl ResponseParts {
     }
 
     pub fn is_redirect(&self) -> bool {
-        (300..400).contains(&self.status_code) && self.headers.contains("location")
+        (300..400).contains(&self.status_code)
+    }
+
+    pub fn has_redirect_location(&self) -> bool {
+        matches!(self.status_code, 301 | 302 | 303 | 307 | 308) && self.headers.contains("location")
     }
 
     pub fn is_client_error(&self) -> bool {
@@ -204,7 +209,7 @@ impl ResponseParts {
         let full = error.to_string();
         let position = format!(" at line {} column {}", error.line(), error.column());
         let reason = full.strip_suffix(&position).unwrap_or(&full);
-        let content_type = self.content_type().unwrap_or("<none>");
+        let content_type = self.content_type().unwrap_or(Cow::Borrowed("<none>"));
         let message = format!(
             "response is not JSON (HTTP {}, content-type: {content_type}): {reason}",
             self.status_code

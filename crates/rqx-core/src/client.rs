@@ -285,11 +285,11 @@ impl Client {
             retry_history.append(&mut pending_response.parts.retry_history);
             let status = pending_response.parts.status_code;
 
-            if !(300..400).contains(&status) {
+            if !pending_response.parts.has_redirect_location() {
                 return Ok(pending_response.with_retries(num_retries, retry_history));
             }
 
-            if redirects_used + 1 >= self.config.redirects.max_redirects {
+            if redirects_used + 1 > self.config.redirects.max_redirects {
                 if self.config.redirects.raise_on_exceeded {
                     return Err(RqxCoreError::TooManyRedirects(format!(
                         "Exceeded max redirects {}",
