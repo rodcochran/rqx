@@ -170,11 +170,65 @@ def test_unicode_value_is_utf8_percent_encoded(flaky_server):
     assert _query(resp.url) == "q=h%C3%A9llo"
 
 
-def test_params_replace_a_query_already_on_the_url(flaky_server):
-    """httpx's rule: `params=` is the query, not an addition to it
-    (https://github.com/rodcochran/rqx/issues/59)."""
+# --- params and a query already on the URL ----------------------------------
+# https://github.com/rodcochran/rqx/issues/252: `params=` is appended to the
+# URL's query, as requests does, instead of replacing it as httpx 0.28 does.
+
+
+def test_params_are_appended_to_a_query_already_on_the_url(flaky_server):
     resp = rqx.get(f"{flaky_server}/streamable?foo=bar", params={"page": 1})
+    assert _query(resp.url) == "foo=bar&page=1"
+
+
+def test_a_key_in_both_keeps_both_values_url_first(flaky_server):
+    resp = rqx.get(f"{flaky_server}/streamable?k=old&a=1", params={"k": "new"})
+    assert _query(resp.url) == "k=old&a=1&k=new"
+
+
+def test_repeated_keys_on_the_url_survive(flaky_server):
+    resp = rqx.get(f"{flaky_server}/streamable?k=1&k=2", params={"b": "3"})
+    assert _query(resp.url) == "k=1&k=2&b=3"
+
+
+def test_the_url_query_is_kept_byte_for_byte(flaky_server):
+    """Only `params` is encoded; the query the caller wrote is not re-encoded."""
+    resp = rqx.get(f"{flaky_server}/streamable?q=a%20b&r=c+d", params={"s": "e f"})
+    assert _query(resp.url) == "q=a%20b&r=c+d&s=e+f"
+
+
+def test_empty_params_leave_the_url_query_alone(flaky_server):
+    resp = rqx.get(f"{flaky_server}/streamable?foo=bar", params={})
+    assert _query(resp.url) == "foo=bar"
+
+
+def test_none_params_leave_the_url_query_alone(flaky_server):
+    resp = rqx.get(f"{flaky_server}/streamable?foo=bar", params=None)
+    assert _query(resp.url) == "foo=bar"
+
+
+def test_an_empty_url_query_gets_no_leading_ampersand(flaky_server):
+    resp = rqx.get(f"{flaky_server}/streamable?", params={"page": 1})
     assert _query(resp.url) == "page=1"
+
+
+def test_a_query_string_as_params_is_appended(flaky_server):
+    resp = rqx.get(f"{flaky_server}/streamable?foo=bar", params="page=1")
+    assert _query(resp.url) == "foo=bar&page=1"
+
+
+def test_client_verbs_append_params_to_the_url_query(flaky_server):
+    client = rqx.Client(base_url=flaky_server)
+    resp = client.get("/streamable?foo=bar", params={"page": 1})
+    assert _query(resp.url) == "foo=bar&page=1"
+
+
+@pytest.mark.asyncio
+async def test_async_client_appends_params_to_the_url_query(flaky_server):
+    async with rqx.AsyncClient() as client:
+        resp = await client.get(
+            f"{flaky_server}/streamable?foo=bar", params={"page": 1}
+        )
+    assert _query(resp.url) == "foo=bar&page=1"
 
 
 def test_mapping_whose_items_raises_propagates_that_error(flaky_server):

@@ -254,7 +254,7 @@ impl UrlReference {
         if kwargs.is_empty() {
             return Ok(self.clone());
         }
-        let components = UrlComponents::from_hash_map(kwargs)?;
+        let components = UrlComponents::try_from(kwargs)?;
         Self::compose(Some(self), components)
     }
 

@@ -197,6 +197,35 @@ def test_params_replace_a_query_already_on_the_url(lib):
     )
 
 
+# https://github.com/rodcochran/rqx/issues/212: rqx's kwargs map changes
+# iteration order per call, so repeat until a wrong winner is near-certain.
+PARAMS_OVER_QUERY_REPEATS = 64
+PARAMS_OVER_QUERY_CASES = [
+    ({"b": "2"}, "http://x/?b=2"),
+    (None, "http://x/"),
+    ({}, "http://x/"),
+]
+
+
+@pytest.mark.parametrize(("params", "expected"), PARAMS_OVER_QUERY_CASES)
+def test_params_override_query_in_the_constructor(lib, params, expected):
+    results = {
+        str(lib.module.URL("http://x/", query=b"a=1", params=params))
+        for _ in range(PARAMS_OVER_QUERY_REPEATS)
+    }
+    assert results == {expected}
+
+
+@pytest.mark.parametrize(("params", "expected"), PARAMS_OVER_QUERY_CASES)
+def test_params_override_query_in_copy_with(lib, params, expected):
+    url = lib.module.URL("http://x/?z=9")
+    results = {
+        str(url.copy_with(query=b"a=1", params=params))
+        for _ in range(PARAMS_OVER_QUERY_REPEATS)
+    }
+    assert results == {expected}
+
+
 @pytest.mark.rqx_diverges(
     issue=ISSUE_59,
     reason="rqx is backed by `url::Url`, which always normalizes an empty path to `/`",

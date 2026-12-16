@@ -152,6 +152,70 @@ def test_copy_with_params_replaces_the_whole_query():
     )
 
 
+# https://github.com/rodcochran/rqx/issues/212: `params` must win over `query`.
+# The kwargs map's iteration order changes per call, so one call passes about
+# half the time; 64 calls make a false pass ~2**-64.
+PARAMS_OVER_QUERY_REPEATS = 64
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ({"b": "2"}, "http://x/?b=2"),
+        (None, "http://x/"),
+        ({}, "http://x/"),
+    ],
+)
+def test_params_overrides_query_in_the_constructor(params, expected):
+    results = {
+        str(rqx.URL("http://x/", query=b"a=1", params=params))
+        for _ in range(PARAMS_OVER_QUERY_REPEATS)
+    }
+    assert results == {expected}
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ({"b": "2"}, "http://x/?b=2"),
+        (None, "http://x/"),
+        ({}, "http://x/"),
+    ],
+)
+def test_params_overrides_query_in_copy_with(params, expected):
+    url = rqx.URL("http://x/?z=9")
+    results = {
+        str(url.copy_with(query=b"a=1", params=params))
+        for _ in range(PARAMS_OVER_QUERY_REPEATS)
+    }
+    assert results == {expected}
+
+
+def test_params_overrides_query_whatever_the_kwarg_order():
+    results = {
+        str(rqx.URL("http://x/", params={"b": "2"}, query=b"a=1"))
+        for _ in range(PARAMS_OVER_QUERY_REPEATS)
+    }
+    assert results == {"http://x/?b=2"}
+
+
+def test_params_overrides_query_alongside_other_components():
+    results = {
+        str(
+            rqx.URL(
+                scheme="https",
+                host="example.com",
+                path="/p",
+                query=b"a=1",
+                params={"b": "2"},
+                fragment="f",
+            )
+        )
+        for _ in range(PARAMS_OVER_QUERY_REPEATS)
+    }
+    assert results == {"https://example.com/p?b=2#f"}
+
+
 def test_copy_with_rejects_an_unknown_component():
     with pytest.raises(TypeError):
         rqx.URL("http://example.com/a").copy_with(nope=1)
