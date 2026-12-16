@@ -54,6 +54,26 @@ def test_a_network_relative_url_does_not_retarget_the_host(flaky_server):
     assert echoed["path"] == "/echo-url/sub"
 
 
+@pytest.mark.parametrize(
+    ("reference", "expected"),
+    [
+        ("../d", "/echo-url/d"),
+        ("/../d", "/echo-url/d"),
+        ("./d", "/echo-url/b/d"),
+        ("c/../d", "/echo-url/b/d"),
+    ],
+)
+@pytest.mark.parametrize("as_url", [False, True], ids=["str", "URL"])
+def test_dot_segments_resolve_against_the_base_url(
+    flaky_server, reference, expected, as_url
+):
+    """A relative reference keeps its dot segments until it meets the base,
+    as RFC 3986 §5.2 and httpx do; `..` climbs out of the base path."""
+    url = rqx.URL(reference) if as_url else reference
+    with rqx.Client(base_url=f"{flaky_server}/echo-url/b/") as client:
+        assert client.get(url).json()["path"] == expected
+
+
 def test_url_query_survives_the_request(flaky_server):
     url = rqx.URL(f"{flaky_server}/echo-url/x").copy_set_param("a", "1")
     assert rqx.get(url).json()["query"] == "a=1"
