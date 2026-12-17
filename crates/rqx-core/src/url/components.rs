@@ -14,17 +14,6 @@ pub enum UrlComponentValue {
     Int(u16),
 }
 
-impl std::fmt::Display for UrlComponentValue {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::String(s) => f.write_str(s),
-            Self::Bytes(b) => f.write_str(&String::from_utf8_lossy(b)),
-            Self::Int(i) => write!(f, "{i}"),
-            Self::QueryPairs(qp) => write!(f, "{qp}"),
-        }
-    }
-}
-
 impl UrlComponentValue {
     pub fn type_name(&self) -> &'static str {
         match self {
@@ -32,6 +21,62 @@ impl UrlComponentValue {
             Self::String(_) => "str",
             Self::Bytes(_) => "bytes",
             Self::Int(_) => "int",
+        }
+    }
+}
+
+impl TryFrom<UrlComponentValue> for String {
+    type Error = RqxCoreError;
+
+    fn try_from(value: UrlComponentValue) -> Result<Self, Self::Error> {
+        match value {
+            UrlComponentValue::String(s) => Ok(s),
+            _v => Err(RqxCoreError::InvalidArgument(format!(
+                "Component value must be string for string field, but got {}",
+                _v.type_name()
+            ))),
+        }
+    }
+}
+
+impl TryFrom<UrlComponentValue> for Bytes {
+    type Error = RqxCoreError;
+
+    fn try_from(value: UrlComponentValue) -> Result<Self, Self::Error> {
+        match value {
+            UrlComponentValue::Bytes(b) => Ok(b),
+            _v => Err(RqxCoreError::InvalidArgument(format!(
+                "Component value must be bytes for bytes field, but got {}",
+                _v.type_name()
+            ))),
+        }
+    }
+}
+
+impl TryFrom<UrlComponentValue> for u16 {
+    type Error = RqxCoreError;
+
+    fn try_from(value: UrlComponentValue) -> Result<Self, Self::Error> {
+        match value {
+            UrlComponentValue::Int(n) => Ok(n),
+            _v => Err(RqxCoreError::InvalidArgument(format!(
+                "Component value must be bytes for bytes field, but got {}",
+                _v.type_name()
+            ))),
+        }
+    }
+}
+
+impl TryFrom<UrlComponentValue> for QueryPairs {
+    type Error = RqxCoreError;
+
+    fn try_from(value: UrlComponentValue) -> Result<Self, Self::Error> {
+        match value {
+            UrlComponentValue::QueryPairs(qp) => Ok(qp),
+            _v => Err(RqxCoreError::InvalidArgument(format!(
+                "Component value must be bytes for bytes field, but got {}",
+                _v.type_name()
+            ))),
         }
     }
 }
@@ -66,7 +111,7 @@ impl UrlComponents {
         match v {
             None => Ok(None),
             Some(UrlComponentValue::String(s)) => Ok(Some(s)),
-            Some(_v) => Err(RqxCoreError::InvalidURL(format!(
+            Some(_v) => Err(RqxCoreError::InvalidArgument(format!(
                 "Component value must be string for string field ({}), but got {}",
                 key,
                 _v.type_name()
@@ -104,7 +149,7 @@ impl UrlComponents {
         }
     }
 
-    fn component_field_query_paris(
+    fn component_field_query_pairs(
         key: &str,
         v: Option<UrlComponentValue>,
     ) -> Result<QueryPairs, RqxCoreError> {
@@ -112,7 +157,7 @@ impl UrlComponents {
             None => Ok(QueryPairs::default()),
             Some(UrlComponentValue::QueryPairs(qp)) => Ok(qp),
             Some(_v) => Err(RqxCoreError::InvalidURL(format!(
-                "Component value must be QueryPairs for QueryParis field ({}), but got {}",
+                "Component value must be QueryPairs for QueryPairs field ({}), but got {}",
                 key,
                 _v.type_name()
             ))),
@@ -136,7 +181,7 @@ impl TryFrom<HashMap<String, Option<UrlComponentValue>>> for UrlComponents {
                 "query" => components.query = Some(Self::component_field_bytes(&key, value)?),
                 "fragment" => components.fragment = Some(Self::component_field_str(&key, value)?),
                 "params" => {
-                    components.params = Some(Self::component_field_query_paris(&key, value)?)
+                    components.params = Some(Self::component_field_query_pairs(&key, value)?)
                 }
                 k => {
                     return Err(RqxCoreError::UnknownKeyword(format!(
