@@ -3,6 +3,9 @@ use std::hash::{Hash, Hasher};
 
 use url::form_urlencoded;
 
+/// ScalarValue is a subset of types that are compatible with Python.
+/// Python requires ints to be i64 and floats to be f64, so we lose
+/// on some precision for the benefit of API simplicity.
 pub enum ScalarValue {
     Bool(bool),
     String(String),
@@ -21,11 +24,29 @@ impl fmt::Display for ScalarValue {
     }
 }
 
-#[derive(Clone, Default)]
-pub struct QueryPairs(Vec<(String, String)>);
+pub trait ToQueryParam {
+    fn to_query_param(&self) -> String;
+}
 
-impl QueryPairs {
-    pub fn pairs(&self) -> &[(String, String)] {
+/// We employ the ToQueryParam trait for an option of a scalar value
+/// because the callers will need a None value for a scalar value to
+/// evaluate to a blank string.
+impl ToQueryParam for Option<ScalarValue> {
+    fn to_query_param(&self) -> String {
+        self.as_ref().map(ToString::to_string).unwrap_or_default()
+    }
+}
+
+/// The QueryParams object is a representation of the QueryParams,
+/// that itself is queryable.
+///
+/// It uses copy semantics instead of mutating in-place to satisfy the
+/// feature-parity with httpx.
+#[derive(Clone, Default)]
+pub struct QueryParams(Vec<(String, String)>);
+
+impl QueryParams {
+    pub fn as_slice(&self) -> &[(String, String)] {
         &self.0
     }
 
@@ -33,16 +54,18 @@ impl QueryPairs {
         self.0.is_empty()
     }
 
-    pub fn parse(query: &str) -> Self {
-        let mut pairs = Self::default();
-        for (key, value) in form_urlencoded::parse(query.as_bytes()) {
-            pairs.push(key.into_owned(), value.into_owned());
+    /// Convert from a query string that can be URL-encoded into a
+    /// QueryParams object.
+    pub fn from_query_str(query: &str) -> Self {
+        let mut new = QueryParams::default();
+        for (k, v) in form_urlencoded::parse(query.as_bytes()).into_owned() {
+            new.push(k, v)
         }
-        pairs
+        new
     }
 
-    /// Values sit under the first appearance of their key, as they would in
-    /// the `dict[str, list[str]]` httpx keeps.
+    /// Values sit at the first appearance of their key, as they do in
+    /// the httpx implementation with `dict[str, list[str]]`
     fn push(&mut self, key: String, value: String) {
         match self.0.iter().rposition(|(k, _)| *k == key) {
             Some(last) => self.0.insert(last + 1, (key, value)),
@@ -143,30 +166,23 @@ impl QueryPairs {
     /// Equality ignores order, within a key as well as across keys, so the
     /// hash is built from the same thing.
     fn sorted(&self) -> Vec<&(String, String)> {
-        let mut pairs: Vec<&(String, String)> = self.0.iter().collect();
-        pairs.sort();
-        pairs
+        let mut params: Vec<&(String, String)> = self.0.iter().collect();
+        params.sort();
+        params
     }
 
     pub fn from_items(items: Vec<(String, Vec<Option<ScalarValue>>)>) -> Self {
-        let mut pairs = Self::default();
+        let mut params = Self::default();
         for (key, values) in items {
             for value in values {
-                pairs.push(key.clone(), Self::scalar(value));
+                params.push(key.clone(), value.to_query_param());
             }
         }
-        pairs
-    }
-
-    pub fn scalar(value: Option<ScalarValue>) -> String {
-        match value {
-            Some(v) => v.to_string(),
-            None => String::new(),
-        }
+        params
     }
 }
 
-impl fmt::Display for QueryPairs {
+impl fmt::Display for QueryParams {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut encoded = form_urlencoded::Serializer::new(String::new());
         for (key, value) in &self.0 {
@@ -176,15 +192,15 @@ impl fmt::Display for QueryPairs {
     }
 }
 
-impl PartialEq for QueryPairs {
+impl PartialEq for QueryParams {
     fn eq(&self, other: &Self) -> bool {
         self.sorted() == other.sorted()
     }
 }
 
-impl Eq for QueryPairs {}
+impl Eq for QueryParams {}
 
-impl Hash for QueryPairs {
+impl Hash for QueryParams {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.sorted().hash(state);
     }

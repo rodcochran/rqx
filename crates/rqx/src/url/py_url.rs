@@ -45,7 +45,7 @@ impl UrlKwargs {
             return Ok(Some(UrlComponentValue::Int(n)));
         }
         if let Ok(params) = value.extract::<RequestQueryParams>() {
-            return Ok(Some(UrlComponentValue::QueryPairs(params.inner)));
+            return Ok(Some(UrlComponentValue::QueryParams(params.take_inner())));
         }
         Err(PyTypeError::new_err(format!(
             "URL components must be str, bytes, int, QueryParams or None, got {}",
@@ -170,7 +170,8 @@ impl PyURL {
     #[pyo3(signature = (params=None))]
     fn copy_merge_params(&self, params: Option<RequestQueryParams>) -> Result<Self, PyRqxError> {
         Ok(Self::new(
-            self.inner.copy_merge_params(params.map(|p| p.inner))?,
+            self.inner
+                .copy_merge_params(params.map(|p| p.take_inner()))?,
         ))
     }
 

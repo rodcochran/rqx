@@ -2,13 +2,13 @@ use bytes::Bytes;
 use std::collections::HashMap;
 
 use crate::error::*;
-use crate::query_params::QueryPairs;
+use crate::query_params::QueryParams;
 
 pub enum UrlComponentValue {
     String(String),
     Bytes(Bytes),
     Int(u16),
-    QueryPairs(QueryPairs),
+    QueryParams(QueryParams),
 }
 
 impl std::fmt::Display for UrlComponentValue {
@@ -17,7 +17,7 @@ impl std::fmt::Display for UrlComponentValue {
             Self::String(s) => f.write_str(s),
             Self::Bytes(b) => f.write_str(&String::from_utf8_lossy(b)),
             Self::Int(i) => write!(f, "{i}"),
-            Self::QueryPairs(qp) => write!(f, "{qp}"),
+            Self::QueryParams(qp) => write!(f, "{qp}"),
         }
     }
 }
@@ -28,7 +28,7 @@ impl UrlComponentValue {
             Self::String(_) => "str",
             Self::Bytes(_) => "bytes",
             Self::Int(_) => "int",
-            Self::QueryPairs(_) => "QueryPairs",
+            Self::QueryParams(_) => "QueryParams",
         }
     }
 }

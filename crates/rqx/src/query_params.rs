@@ -8,26 +8,29 @@ use pyo3::exceptions::{PyKeyError, PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyIterator, PyList, PyString, PyTuple};
 
-use rqx_core::query_params::{QueryPairs, ScalarValue};
+use rqx_core::query_params::{QueryParams, ScalarValue, ToQueryParam};
 
 use crate::exceptions::PyRqxError;
 
-/// The `params=` kwarg: an `rqx.QueryParams`, a mapping, a sequence of pairs, `str` or `bytes`.
+/// The `params=` kwarg is equal to one of the following:
+/// 1. an `rqx.QueryParams`
+/// 2. a mapping,
+/// 3. a sequence of pairs, `str` or `bytes`.
 pub struct RequestQueryParams {
-    pub(crate) inner: QueryPairs,
+    inner: QueryParams,
 }
 
 impl RequestQueryParams {
     fn from_items<'py>(
         items: impl Iterator<Item = PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)>>,
     ) -> Result<Self, PyRqxError> {
-        let mut pairs = Vec::new();
+        let mut params = Vec::new();
         for item in items {
             let (key, value) = item?;
-            pairs.push((Self::key(&key)?, Self::values(&value)?));
+            params.push((Self::key(&key)?, Self::values(&value)?));
         }
         Ok(Self {
-            inner: QueryPairs::from_items(pairs),
+            inner: QueryParams::from_items(params),
         })
     }
 
@@ -59,6 +62,10 @@ impl RequestQueryParams {
             .extract::<Option<PyScalarValue>>()?
             .map(|scalar| scalar.inner))
     }
+
+    pub fn take_inner(self) -> QueryParams {
+        self.inner
+    }
 }
 
 impl<'py> FromPyObject<'_, 'py> for RequestQueryParams {
@@ -67,17 +74,17 @@ impl<'py> FromPyObject<'_, 'py> for RequestQueryParams {
     fn extract(obj: Borrowed<'_, 'py, PyAny>) -> Result<Self, Self::Error> {
         if let Ok(params) = obj.cast::<PyQueryParams>() {
             return Ok(Self {
-                inner: params.get().pairs.clone(),
+                inner: params.get().inner.clone(),
             });
         }
         if let Ok(s) = obj.cast::<PyString>() {
             return Ok(Self {
-                inner: QueryPairs::parse(&s.to_cow()?),
+                inner: QueryParams::from_query_str(&s.to_cow()?),
             });
         }
         if let Ok(b) = obj.cast::<PyBytes>() {
             return Ok(Self {
-                inner: QueryPairs::parse(&String::from_utf8_lossy(b.as_bytes())),
+                inner: QueryParams::from_query_str(&String::from_utf8_lossy(b.as_bytes())),
             });
         }
         if let Ok(dict) = obj.cast::<PyDict>() {
@@ -151,16 +158,16 @@ impl<'py> FromPyObject<'_, 'py> for PyScalarValue {
 
 #[pyclass(name = "QueryParams", module = "rqx", frozen)]
 pub struct PyQueryParams {
-    pairs: QueryPairs,
+    inner: QueryParams,
 }
 
 impl PyQueryParams {
-    pub fn new(pairs: QueryPairs) -> Self {
-        Self { pairs }
+    pub fn new(params: QueryParams) -> Self {
+        Self { inner: params }
     }
 
-    pub fn pairs(&self) -> &QueryPairs {
-        &self.pairs
+    fn inner_ref(&self) -> &QueryParams {
+        &self.inner
     }
 
     fn immutable(action: &str) -> PyErr {
@@ -180,22 +187,22 @@ impl PyQueryParams {
 
     #[pyo3(signature = (key, default=None))]
     fn get(&self, py: Python<'_>, key: &str, default: Option<Py<PyAny>>) -> Option<Py<PyAny>> {
-        match self.pairs.get(key) {
+        match self.inner_ref().get(key) {
             Some(value) => Some(PyString::new(py, value).into_any().unbind()),
             None => default,
         }
     }
 
     fn get_list(&self, key: &str) -> Vec<&str> {
-        self.pairs.get_list(key)
+        self.inner_ref().get_list(key)
     }
 
     fn keys(&self) -> Vec<&str> {
-        self.pairs.keys()
+        self.inner_ref().keys()
     }
 
     fn values(&self) -> Vec<&str> {
-        self.pairs
+        self.inner_ref()
             .first_items()
             .into_iter()
             .map(|(_, value)| value)
@@ -203,12 +210,12 @@ impl PyQueryParams {
     }
 
     fn items(&self) -> Vec<(&str, &str)> {
-        self.pairs.first_items()
+        self.inner_ref().first_items()
     }
 
     fn multi_items(&self) -> Vec<(&str, &str)> {
-        self.pairs
-            .pairs()
+        self.inner_ref()
+            .as_slice()
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))
             .collect()
@@ -216,27 +223,27 @@ impl PyQueryParams {
 
     fn set(&self, key: &str, value: Option<PyScalarValue>) -> Self {
         Self::new(
-            self.pairs
-                .set(key, QueryPairs::scalar(value.map(|v| v.inner))),
+            self.inner_ref()
+                .set(key, value.map(|v| v.inner).to_query_param()),
         )
     }
 
     fn add(&self, key: &str, value: Option<PyScalarValue>) -> Self {
         Self::new(
-            self.pairs
-                .add(key, QueryPairs::scalar(value.map(|v| v.inner))),
+            self.inner_ref()
+                .add(key, value.map(|v| v.inner).to_query_param()),
         )
     }
 
     fn remove(&self, key: &str) -> Self {
-        Self::new(self.pairs.remove(key))
+        Self::new(self.inner_ref().remove(key))
     }
 
     #[pyo3(signature = (params=None))]
     fn merge(&self, params: Option<RequestQueryParams>) -> Self {
         match params {
-            Some(other) => Self::new(self.pairs.merge(&other.inner)),
-            None => Self::new(self.pairs.clone()),
+            Some(other) => Self::new(self.inner_ref().merge(&other.inner)),
+            None => Self::new(self.inner_ref().clone()),
         }
     }
 
@@ -254,38 +261,38 @@ impl PyQueryParams {
     }
 
     fn __getitem__(&self, key: &str) -> PyResult<&str> {
-        self.pairs
+        self.inner_ref()
             .get(key)
             .ok_or_else(|| PyKeyError::new_err(key.to_owned()))
     }
 
     fn __contains__(&self, key: &str) -> bool {
-        self.pairs.contains(key)
+        self.inner_ref().contains(key)
     }
 
     fn __iter__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyIterator>> {
-        PyList::new(py, self.pairs.keys())?.try_iter()
+        PyList::new(py, self.inner_ref().keys())?.try_iter()
     }
 
     fn __len__(&self) -> usize {
-        self.pairs.keys().len()
+        self.inner_ref().keys().len()
     }
 
     fn __bool__(&self) -> bool {
-        !self.pairs.is_empty()
+        !self.inner_ref().is_empty()
     }
 
     fn __str__(&self) -> String {
-        self.pairs.to_string()
+        self.inner_ref().to_string()
     }
 
     fn __repr__(&self) -> String {
-        format!("QueryParams('{}')", self.pairs)
+        format!("QueryParams('{}')", self.inner_ref())
     }
 
     fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
         match other.cast::<Self>() {
-            Ok(other) => self.pairs == other.get().pairs,
+            Ok(other) => self.inner_ref() == other.get().inner_ref(),
             Err(_) => false,
         }
     }
@@ -294,7 +301,7 @@ impl PyQueryParams {
     /// breaks that contract for two params it calls equal.
     fn __hash__(&self) -> u64 {
         let mut hasher = DefaultHasher::new();
-        self.pairs.hash(&mut hasher);
+        self.inner_ref().hash(&mut hasher);
         hasher.finish()
     }
 }
