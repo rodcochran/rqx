@@ -3,14 +3,14 @@ use http::method::Method;
 use crate::auth::Auth;
 use crate::error::*;
 use crate::headers::Headers;
-use crate::query_params::QueryPairs;
+use crate::query_params::QueryParams;
 use crate::request_components::body::RequestBody;
 use crate::url::reference::UrlReference;
 
 pub struct Request {
     pub method: Method,
     pub url: UrlReference,
-    pub params: Option<QueryPairs>,
+    pub params: Option<QueryParams>,
     pub headers: Option<Headers>,
     pub body: RequestBody,
     pub auth: Option<Auth>,
@@ -22,7 +22,7 @@ impl Request {
     pub fn new(
         method: &str,
         url: UrlReference,
-        params: Option<QueryPairs>,
+        params: Option<QueryParams>,
         headers: Option<Headers>,
         body: RequestBody,
         auth: Option<Auth>,
