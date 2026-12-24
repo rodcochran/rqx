@@ -12,7 +12,10 @@ use rqx_core::query_params::{QueryParams, ScalarValue, ToQueryParam};
 
 use crate::exceptions::PyRqxError;
 
-/// The `params=` kwarg: an `rqx.QueryParams`, a mapping, a sequence of pairs, `str` or `bytes`.
+/// The `params=` kwarg is equal to one of the following:
+/// 1. an `rqx.QueryParams`
+/// 2. a mapping,
+/// 3. a sequence of pairs, `str` or `bytes`.
 pub struct RequestQueryParams {
     inner: QueryParams,
 }
@@ -21,13 +24,13 @@ impl RequestQueryParams {
     fn from_items<'py>(
         items: impl Iterator<Item = PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)>>,
     ) -> Result<Self, PyRqxError> {
-        let mut pairs = Vec::new();
+        let mut params = Vec::new();
         for item in items {
             let (key, value) = item?;
-            pairs.push((Self::key(&key)?, Self::values(&value)?));
+            params.push((Self::key(&key)?, Self::values(&value)?));
         }
         Ok(Self {
-            inner: QueryParams::from_items(pairs),
+            inner: QueryParams::from_items(params),
         })
     }
 

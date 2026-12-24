@@ -28,7 +28,7 @@ impl UrlComponentValue {
             Self::String(_) => "str",
             Self::Bytes(_) => "bytes",
             Self::Int(_) => "int",
-            Self::QueryParams(_) => "QueryPairs",
+            Self::QueryParams(_) => "QueryParams",
         }
     }
 }

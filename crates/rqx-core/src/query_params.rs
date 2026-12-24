@@ -166,19 +166,19 @@ impl QueryParams {
     /// Equality ignores order, within a key as well as across keys, so the
     /// hash is built from the same thing.
     fn sorted(&self) -> Vec<&(String, String)> {
-        let mut pairs: Vec<&(String, String)> = self.0.iter().collect();
-        pairs.sort();
-        pairs
+        let mut params: Vec<&(String, String)> = self.0.iter().collect();
+        params.sort();
+        params
     }
 
     pub fn from_items(items: Vec<(String, Vec<Option<ScalarValue>>)>) -> Self {
-        let mut pairs = Self::default();
+        let mut params = Self::default();
         for (key, values) in items {
             for value in values {
-                pairs.push(key.clone(), value.to_query_param());
+                params.push(key.clone(), value.to_query_param());
             }
         }
-        pairs
+        params
     }
 }
 
