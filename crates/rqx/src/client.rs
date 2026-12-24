@@ -136,7 +136,7 @@ impl PyClient {
         let request = Request::new(
             method,
             url.inner,
-            params.map(|p| p.inner),
+            params.map(|p| p.take_inner()),
             headers.map(|h| h.inner),
             body,
             auth_config,
@@ -379,7 +379,7 @@ impl PyClient {
         let request = Request::new(
             method,
             url.inner,
-            params.map(|p| p.inner),
+            params.map(|p| p.take_inner()),
             headers.map(|h| h.inner),
             body,
             auth_config,
@@ -515,7 +515,7 @@ impl PyAsyncClient {
         let request = Request::new(
             method,
             url.inner,
-            params.map(|p| p.inner),
+            params.map(|p| p.take_inner()),
             headers.map(|h| h.inner),
             body,
             auth_config,
@@ -763,7 +763,7 @@ impl PyAsyncClient {
         let request = Request::new(
             method,
             url.inner,
-            params.map(|p| p.inner),
+            params.map(|p| p.take_inner()),
             headers.map(|h| h.inner),
             body,
             auth_config,

@@ -14,7 +14,7 @@ use percent_encoding::percent_decode_str;
 use url::{ParseError, Url};
 
 use crate::error::*;
-use crate::query_params::{QueryPairs, ScalarValue};
+use crate::query_params::{QueryParams, ScalarValue, ToQueryParam};
 use crate::url::components::{UrlComponentValue, UrlComponents};
 
 /// `url::Url` gives WHATWG normalization — default ports dropped, hosts
@@ -226,8 +226,8 @@ impl UrlReference {
         }
     }
 
-    pub fn params(&self) -> QueryPairs {
-        QueryPairs::parse(self.query())
+    pub fn params(&self) -> QueryParams {
+        QueryParams::from_query_str(self.query())
     }
 
     pub fn fragment(&self) -> &str {
@@ -237,7 +237,7 @@ impl UrlReference {
         }
     }
 
-    pub fn with_params(&self, params: &QueryPairs) -> Result<Self, RqxCoreError> {
+    pub fn with_params(&self, params: &QueryParams) -> Result<Self, RqxCoreError> {
         Self::compose(
             Some(self),
             UrlComponents {
@@ -263,7 +263,7 @@ impl UrlReference {
         key: &str,
         value: Option<ScalarValue>,
     ) -> Result<Self, RqxCoreError> {
-        self.with_params(&self.params().set(key, QueryPairs::scalar(value)))
+        self.with_params(&self.params().set(key, value.to_query_param()))
     }
 
     pub fn copy_add_param(
@@ -271,14 +271,14 @@ impl UrlReference {
         key: &str,
         value: Option<ScalarValue>,
     ) -> Result<Self, RqxCoreError> {
-        self.with_params(&self.params().add(key, QueryPairs::scalar(value)))
+        self.with_params(&self.params().add(key, value.to_query_param()))
     }
 
     pub fn copy_remove_param(&self, key: &str) -> Result<Self, RqxCoreError> {
         self.with_params(&self.params().remove(key))
     }
 
-    pub fn copy_merge_params(&self, params: Option<QueryPairs>) -> Result<Self, RqxCoreError> {
+    pub fn copy_merge_params(&self, params: Option<QueryParams>) -> Result<Self, RqxCoreError> {
         match params {
             Some(params) => self.with_params(&self.params().merge(&params)),
             None => Ok(self.clone()),
