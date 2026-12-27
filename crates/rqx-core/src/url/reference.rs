@@ -1,8 +1,7 @@
 use std::fmt;
 
 use iri_string::types::{
-    RiAbsoluteStr, RiAbsoluteString, RiRelativeStr, UriAbsoluteStr, UriAbsoluteString,
-    UriRelativeString,
+    RiAbsoluteStr, RiRelativeStr, UriAbsoluteStr, UriAbsoluteString, UriRelativeString,
 };
 use url::Url;
 
@@ -97,6 +96,43 @@ impl UrlRef {
         match self {
             UrlRef::Absolute(a) => a.as_str(),
             UrlRef::Relative(r) => r.as_str(),
+        }
+    }
+
+    /// Getter for absolute url scheme ("http", "https", etc.)
+    /// TODO: determine if we'd rather raise on relative url vs returning blank?
+    pub fn scheme(&self) -> &str {
+        match self {
+            Self::Absolute(a) => a.scheme_str(),
+            Self::Relative(_) => "",
+        }
+    }
+
+    pub fn username(&self) -> &str {
+        match self.userinfo() {
+            Some(ui) => ui.split(':').nth(0).unwrap_or(""),
+            None => "",
+        }
+    }
+
+    pub fn password(&self) -> &str {
+        match self.userinfo() {
+            Some(ui) => ui.split(':').nth(1).unwrap_or(""),
+            None => "",
+        }
+    }
+
+    fn userinfo(&self) -> Option<&str> {
+        match self.authority_components() {
+            Some(ac) => ac.userinfo(),
+            None => None,
+        }
+    }
+
+    fn authority_components(&self) -> Option<iri_string::components::AuthorityComponents<'_>> {
+        match self {
+            UrlRef::Absolute(a) => a.authority_components(),
+            UrlRef::Relative(r) => r.authority_components(),
         }
     }
 }

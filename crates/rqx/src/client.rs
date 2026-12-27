@@ -49,7 +49,7 @@ impl PyClient {
         transport: Option<PyRef<'_, HTTPTransport>>,
         redirects: Option<PyRedirectPolicy>,
     ) -> Result<Self, PyRqxError> {
-        let parsed_base_url = base_url.map(|url| BaseUrl::new(url.inner)).transpose()?;
+        let parsed_base_url = base_url.map(|b| b.inner);
 
         let redirect_policy = PyRedirectPolicy::valid_policy_from_options(
             follow_redirects,
@@ -90,7 +90,11 @@ impl PyClient {
 
     #[getter]
     fn base_url(&self) -> Option<PyURL> {
-        self.inner.base_url().map(PyURL::from_base_url)
+        // TODO: determine why we have all this indirection here.
+        match self.inner.base_url() {
+            Some(base) => Some(PyURL::new(base.clone().to_owned())),
+            None => None,
+        }
     }
 
     #[getter]
@@ -427,7 +431,7 @@ impl PyAsyncClient {
         transport: Option<PyRef<'_, AsyncHTTPTransport>>,
         redirects: Option<PyRedirectPolicy>,
     ) -> Result<Self, PyRqxError> {
-        let parsed_base_url = base_url.map(|url| BaseUrl::new(url.inner)).transpose()?;
+        let parsed_base_url = base_url.map(|b| b.inner);
         let redirect_policy = PyRedirectPolicy::valid_policy_from_options(
             follow_redirects,
             max_redirects,
@@ -466,7 +470,11 @@ impl PyAsyncClient {
 
     #[getter]
     fn base_url(&self) -> Option<PyURL> {
-        self.inner.base_url().map(PyURL::from_base_url)
+        // TODO: determine why we have all this indirection here.
+        match self.inner.base_url() {
+            Some(base) => Some(PyURL::new(base.clone().to_owned())),
+            None => None,
+        }
     }
 
     #[getter]
