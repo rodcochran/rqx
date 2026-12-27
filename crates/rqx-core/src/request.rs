@@ -5,11 +5,11 @@ use crate::error::*;
 use crate::headers::Headers;
 use crate::query_params::QueryParams;
 use crate::request_components::body::RequestBody;
-use crate::url::reference::UrlReference;
+use crate::url::reference::UrlRef;
 
 pub struct Request {
     pub method: Method,
-    pub url: UrlReference,
+    pub url: UrlRef,
     pub params: Option<QueryParams>,
     pub headers: Option<Headers>,
     pub body: RequestBody,
@@ -21,7 +21,7 @@ pub struct Request {
 impl Request {
     pub fn new(
         method: &str,
-        url: UrlReference,
+        url: UrlRef,
         params: Option<QueryParams>,
         headers: Option<Headers>,
         body: RequestBody,

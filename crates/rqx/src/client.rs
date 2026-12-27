@@ -10,7 +10,6 @@ use rqx_core::request::Request;
 use rqx_core::request_components::body::RequestBody;
 use rqx_core::timeout::Timeout;
 use rqx_core::transport::{Transport, TransportConfig};
-use rqx_core::url::base_url::BaseUrl;
 
 use crate::exceptions::*;
 use crate::py_json::JsonBody;

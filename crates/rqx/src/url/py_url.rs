@@ -8,8 +8,7 @@ use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyString};
 
-use rqx_core::url::base_url::BaseUrl;
-use rqx_core::url::{components::UrlComponentValue, reference::UrlReference};
+use rqx_core::url::{components::UrlComponentValue, reference::UrlRef};
 
 use crate::exceptions::PyRqxError;
 use crate::query_params::{PyQueryParams, PyScalarValue, RequestQueryParams};
@@ -57,16 +56,12 @@ impl UrlKwargs {
 
 #[pyclass(name = "URL", module = "rqx", frozen, skip_from_py_object)]
 pub struct PyURL {
-    pub(crate) inner: UrlReference,
+    pub(crate) inner: UrlRef,
 }
 
 impl PyURL {
-    pub fn new(url: UrlReference) -> Self {
+    pub fn new(url: UrlRef) -> Self {
         Self { inner: url }
-    }
-
-    pub(crate) fn from_base_url(base_url: &BaseUrl) -> Self {
-        Self::new(UrlReference::from_url(base_url.get_inner()))
     }
 }
 
@@ -77,7 +72,8 @@ impl PyURL {
     fn py_new(url: Option<PyURL>, kwargs: Option<&Bound<'_, PyDict>>) -> Result<Self, PyRqxError> {
         let base = match url {
             Some(url) => url,
-            None => Self::new(UrlReference::parse("")?),
+            // TODO: determine why this logic is here...
+            None => Self::new(UrlRef::absolute_from_str("")?),
         };
         base.copy_with(kwargs)
     }
@@ -134,12 +130,18 @@ impl PyURL {
 
     #[getter]
     fn is_absolute_url(&self) -> bool {
-        self.inner.is_absolute()
+        match self.inner {
+            UrlRef::Absolute(_) => true,
+            _ => false,
+        }
     }
 
     #[getter]
     fn is_relative_url(&self) -> bool {
-        !self.inner.is_absolute()
+        match self.inner {
+            UrlRef::Relative(_) => true,
+            _ => false,
+        }
     }
 
     #[pyo3(signature = (**kwargs))]

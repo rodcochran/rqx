@@ -17,8 +17,7 @@ use crate::retry::{FailureKind, Retry, RetryCounts};
 use crate::streaming::context::Unsent;
 use crate::timeout::Timeout;
 use crate::transport::Transport;
-use crate::url::base_url::BaseUrl;
-use crate::url::reference::UrlReference;
+use crate::url::reference::UrlRef;
 
 const DEFAULT_TIMEOUT: f64 = 15.0;
 
@@ -26,7 +25,7 @@ const DEFAULT_TIMEOUT: f64 = 15.0;
 pub struct ClientConfig {
     timeout: Timeout,
     redirects: RedirectPolicy,
-    base_url: Option<BaseUrl>,
+    base_url: Option<UrlRef>,
     auth: Auth,
 }
 
@@ -34,7 +33,7 @@ impl ClientConfig {
     pub fn new(
         timeout: Timeout,
         redirects: RedirectPolicy,
-        base_url: Option<BaseUrl>,
+        base_url: Option<UrlRef>,
         auth: Auth,
     ) -> Self {
         Self {
@@ -72,7 +71,7 @@ impl Client {
         }
     }
 
-    pub fn base_url(&self) -> Option<&BaseUrl> {
+    pub fn base_url(&self) -> Option<&UrlRef> {
         self.config.base_url.as_ref()
     }
 
@@ -197,14 +196,19 @@ impl Client {
         Ok(executable_request)
     }
 
-    fn merge_url(&self, url: UrlReference) -> Result<Url, RqxCoreError> {
-        match (url, &self.config.base_url) {
-            (UrlReference::Absolute(absolute), _) if absolute.has_authority() => Ok(absolute),
-            (url, Some(base)) => base.join(&url),
-            (_, None) => Err(RqxCoreError::UnsupportedProtocol(
-                "Request URL is missing an 'http://' or 'https://' protocol.".to_string(),
-            )),
-        }
+    fn merge_url(&self, url: UrlRef) -> Result<Url, RqxCoreError> {
+        let (base, relative_reference): (&UrlRef, Option<&UrlRef>) = match &url {
+            UrlRef::Absolute(_) => (&url, None),
+            UrlRef::Relative(_) => match &self.config.base_url {
+                Some(client_base) => (client_base, Some(&url)),
+                None => {
+                    return Err(RqxCoreError::InvalidURL(format!(
+                        "Must specify at least one valid absolute base url"
+                    )));
+                }
+            },
+        };
+        UrlRef::to_url(base, relative_reference)
     }
 
     /// Send a built request — following redirects when asked — and accumulate
@@ -437,6 +441,7 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
+
     use crate::transport::TransportConfig;
 
     use super::*;
@@ -451,7 +456,7 @@ mod tests {
         );
         let request = Request::new(
             "GET",
-            UrlReference::parse("http://example.test/").unwrap(),
+            UrlRef::absolute_from_str("http://example.test/").unwrap(),
             None,
             None,
             crate::request_components::RequestBody::Empty,
