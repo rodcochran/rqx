@@ -134,4 +134,13 @@ impl UrlComponents {
         self.query = Self::component_field_str(v);
         self
     }
+
+    pub(crate) fn userinfo(&self) -> Option<String> {
+        match (&self.username, &self.password) {
+            (Some(u), Some(p)) => Some(format!("{}:{}", u, p)),
+            (Some(u), None) => Some(format!("{}", u)),
+            (None, Some(p)) => Some(format!(":{}", p)),
+            (None, None) => None,
+        }
+    }
 }

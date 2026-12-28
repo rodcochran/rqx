@@ -7,6 +7,7 @@ use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyString};
 
+use rqx_core::url::components::UrlComponents;
 use rqx_core::url::{components::UrlComponentValue, reference::UrlRef};
 
 use crate::exceptions::PyRqxError;
@@ -145,9 +146,9 @@ impl PyURL {
 
     #[pyo3(signature = (**kwargs))]
     fn copy_with(&self, kwargs: Option<&Bound<'_, PyDict>>) -> Result<Self, PyRqxError> {
-        Ok(Self::new(
-            self.inner.copy_with(UrlKwargs::extract(kwargs)?.inner)?,
-        ))
+        let url_kwargs = UrlKwargs::extract(kwargs)?;
+        let url_components = UrlComponents::from_hash_map(url_kwargs.inner)?;
+        Ok(Self::new(self.inner.copy_with(url_components)?))
     }
 
     #[pyo3(signature = (key, value=None))]
@@ -217,7 +218,7 @@ impl<'py> FromPyObject<'_, 'py> for PyURL {
             return Ok(Self::new(url.get().inner.clone()));
         }
         match obj.cast::<PyString>() {
-            Ok(s) => Ok(Self::new(UrlReference::parse(&s.to_cow()?)?)),
+            Ok(s) => Ok(Self::new(UrlRef::parse(&s.to_cow()?)?)),
             Err(_) => Err(PyTypeError::new_err(format!(
                 "Invalid type for url. Expected str or rqx.URL, got {}",
                 obj.get_type().name()?

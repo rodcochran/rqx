@@ -6,6 +6,10 @@ use iri_string::types::{
 };
 use url::Url;
 
+use iri_string::build::{self, Builder};
+use iri_string::types::IriStr;
+
+use crate::url::components::UrlComponents;
 use crate::{error::*, query_params::QueryParams};
 
 #[derive(Clone)]
@@ -185,6 +189,69 @@ impl UrlRef {
             UrlRef::Absolute(_) => "",
             UrlRef::Relative(r) => r.fragment_str().unwrap_or_default(),
         }
+    }
+
+    pub fn copy_with(&self, url_components: UrlComponents) -> Result<Self, RqxCoreError> {
+        let mut builder = match self {
+            UrlRef::Absolute(a) => Builder::from(a.as_slice()),
+            UrlRef::Relative(r) => Builder::from(r.as_slice()),
+        };
+
+        let userinfo = &url_components.userinfo();
+
+        let UrlComponents {
+            scheme,
+            host,
+            port,
+            path,
+            query,
+            fragment,
+            ..
+        } = url_components;
+
+        let port_to_set = port.map(|p| p.unwrap_or_default());
+        let port_value = port_to_set.map(|p| p.to_string()).unwrap_or_default();
+
+        if let Some(s) = &scheme {
+            builder.scheme(s);
+        };
+
+        if let Some(u) = userinfo {
+            builder.userinfo(u);
+        };
+
+        if let Some(h) = &host {
+            builder.host(&h);
+        };
+
+        if port.is_some() {
+            if port_to_set.is_some() {
+                builder.port(&port_value);
+            } else {
+                builder.unset_port()
+            }
+        };
+
+        if let Some(p) = &path {
+            builder.path(p);
+        }
+
+        if let Some(q) = &query {
+            builder.query(q);
+        };
+
+        if let Some(f) = &fragment {
+            builder.fragment(f);
+        };
+
+        let built = builder.build::<IriStr>().map_err(|e| {
+            RqxCoreError::InvalidURL(format!(
+                "Error when building new IRI string from provided, url components, {}",
+                e
+            ))
+        })?;
+
+        Self::absolute_from_str(&built.to_string())
     }
 }
 
