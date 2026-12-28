@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -94,7 +93,7 @@ impl PyURL {
     }
 
     #[getter]
-    fn host(&self) -> Cow<'_, str> {
+    fn host(&self) -> &str {
         self.inner.host()
     }
 
@@ -104,13 +103,13 @@ impl PyURL {
     }
 
     #[getter]
-    fn path(&self) -> Cow<'_, str> {
+    fn path(&self) -> &str {
         self.inner.path()
     }
 
     #[getter]
     fn query<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
-        PyBytes::new(py, self.inner.query().as_bytes())
+        PyBytes::new(py, self.inner.query().unwrap_or_default().as_bytes())
     }
 
     #[getter]

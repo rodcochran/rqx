@@ -1,11 +1,12 @@
 use std::fmt;
+use std::hash::{Hash, Hasher};
 
 use iri_string::types::{
     RiAbsoluteStr, RiRelativeStr, UriAbsoluteStr, UriAbsoluteString, UriRelativeString,
 };
 use url::Url;
 
-use crate::error::*;
+use crate::{error::*, query_params::QueryParams};
 
 #[derive(Clone)]
 pub enum UrlRef {
@@ -129,10 +130,60 @@ impl UrlRef {
         }
     }
 
+    pub fn host(&self) -> &str {
+        match self.authority_components() {
+            Some(ac) => ac.host(),
+            None => "",
+        }
+    }
+
+    pub fn port(&self) -> Option<u16> {
+        match self.authority_components() {
+            Some(ac) => ac.port().and_then(|p| p.parse().ok()),
+            None => None,
+        }
+    }
+
     fn authority_components(&self) -> Option<iri_string::components::AuthorityComponents<'_>> {
         match self {
             UrlRef::Absolute(a) => a.authority_components(),
             UrlRef::Relative(r) => r.authority_components(),
+        }
+    }
+
+    pub fn path(&self) -> &str {
+        match self {
+            UrlRef::Absolute(a) => a.path_str(),
+            UrlRef::Relative(r) => r.path_str(),
+        }
+    }
+
+    pub fn raw_path(&self) -> String {
+        let mut raw = self.path().to_owned();
+        if let Some(q) = self.query() {
+            if !q.is_empty() {
+                raw.push('?');
+                raw.push_str(q);
+            }
+        }
+        raw
+    }
+
+    pub fn query(&self) -> Option<&str> {
+        match self {
+            UrlRef::Absolute(a) => a.query_str(),
+            UrlRef::Relative(r) => r.query_str(),
+        }
+    }
+
+    pub fn params(&self) -> QueryParams {
+        QueryParams::from_query_str(self.query().unwrap_or_default())
+    }
+
+    pub fn fragment(&self) -> &str {
+        match self {
+            UrlRef::Absolute(_) => "",
+            UrlRef::Relative(r) => r.fragment_str().unwrap_or_default(),
         }
     }
 }
@@ -140,5 +191,19 @@ impl UrlRef {
 impl fmt::Display for UrlRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+impl Eq for UrlRef {}
+
+impl PartialEq for UrlRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.to_string() == other.to_string()
+    }
+}
+
+impl Hash for UrlRef {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.to_string().hash(state);
     }
 }
