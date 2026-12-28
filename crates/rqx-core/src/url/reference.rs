@@ -1,6 +1,7 @@
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
+use futures::stream::AbortHandle;
 use iri_string::types::{
     RiAbsoluteStr, RiRelativeStr, UriAbsoluteStr, UriAbsoluteString, UriRelativeString,
 };
@@ -9,6 +10,7 @@ use url::Url;
 use iri_string::build::{self, Builder};
 use iri_string::types::IriStr;
 
+use crate::query_params::{self, ScalarValue};
 use crate::url::components::UrlComponents;
 use crate::{error::*, query_params::QueryParams};
 
@@ -191,6 +193,65 @@ impl UrlRef {
         }
     }
 
+    pub fn copy_set_param(
+        &self,
+        key: &str,
+        value: Option<ScalarValue>,
+    ) -> Result<Self, RqxCoreError> {
+        let mut query_params = self.params();
+        query_params = query_params.set(key, value.map(|v| v.to_string()).unwrap_or_default());
+        self.copy_with_params(query_params)
+    }
+
+    pub fn copy_add_param(
+        &self,
+        key: &str,
+        value: Option<ScalarValue>,
+    ) -> Result<Self, RqxCoreError> {
+        let mut query_params = self.params();
+        query_params = query_params.add(key, value.map(|v| v.to_string()).unwrap_or_default());
+        self.copy_with_params(query_params)
+    }
+
+    pub fn copy_remove_param(&self, key: &str) -> Result<Self, RqxCoreError> {
+        let mut query_params = self.params();
+        query_params = query_params.remove(key);
+        self.copy_with_params(query_params)
+    }
+
+    pub fn copy_merge_params(&self, params: Option<QueryParams>) -> Result<Self, RqxCoreError> {
+        let mut query_params = self.params();
+        match params {
+            Some(p) => {
+                query_params = query_params.merge(&p);
+            }
+            None => query_params = QueryParams::default(),
+        }
+        self.copy_with_params(query_params)
+    }
+
+    fn copy_with_params(&self, query_params: QueryParams) -> Result<Self, RqxCoreError> {
+        let mut builder = match self {
+            UrlRef::Absolute(a) => Builder::from(a.as_slice()),
+            UrlRef::Relative(r) => Builder::from(r.as_slice()),
+        };
+
+        let query_params_string = query_params.to_string();
+
+        builder.query(&query_params_string);
+        let built = builder.build::<IriStr>().map_err(|e| {
+            RqxCoreError::InvalidURL(format!(
+                "Error when building new IRI string from provided, url components, {}",
+                e
+            ))
+        })?;
+
+        match self {
+            UrlRef::Absolute(_) => Self::absolute_from_str(&built.to_string()),
+            UrlRef::Relative(_) => Self::relative_from_str(&built.to_string()),
+        }
+    }
+
     pub fn copy_with(&self, url_components: UrlComponents) -> Result<Self, RqxCoreError> {
         let mut builder = match self {
             UrlRef::Absolute(a) => Builder::from(a.as_slice()),
@@ -251,7 +312,10 @@ impl UrlRef {
             ))
         })?;
 
-        Self::absolute_from_str(&built.to_string())
+        match self {
+            UrlRef::Absolute(_) => Self::absolute_from_str(&built.to_string()),
+            UrlRef::Relative(_) => Self::relative_from_str(&built.to_string()),
+        }
     }
 }
 
