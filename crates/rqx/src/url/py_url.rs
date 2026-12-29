@@ -73,7 +73,7 @@ impl PyURL {
         let base = match url {
             Some(url) => url,
             // TODO: determine why this logic is here...
-            None => Self::new(UrlRef::absolute_from_str("")?),
+            None => Self::new(UrlRef::new("")?),
         };
         base.copy_with(kwargs)
     }
@@ -184,10 +184,11 @@ impl PyURL {
             Ok(text) => text.to_cow()?.into_owned(),
             Err(_) => url.extract::<Self>()?.inner.to_string(),
         };
-        
-        Ok(Self::new(UrlRef::try_from_url(
-            UrlRef::to_url(&self.inner, other)?,
-        )?))
+
+        Ok(Self::new(UrlRef::try_from(UrlRef::to_url(
+            &self.inner,
+            other,
+        )?)?))
     }
 
     fn __str__(&self) -> String {
@@ -221,7 +222,7 @@ impl<'py> FromPyObject<'_, 'py> for PyURL {
             return Ok(Self::new(url.get().inner.clone()));
         }
         match obj.cast::<PyString>() {
-            Ok(s) => Ok(Self::new(UrlRef::absolute_from_str(&s.to_cow()?)?)),
+            Ok(s) => Ok(Self::new(UrlRef::new(&s.to_cow()?)?)),
             Err(_) => Err(PyTypeError::new_err(format!(
                 "Invalid type for url. Expected str or rqx.URL, got {}",
                 obj.get_type().name()?

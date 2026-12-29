@@ -1,36 +1,26 @@
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-use iri_string::format::ToDedicatedString;
-use iri_string::types::{
-    RiAbsoluteStr, RiRelativeStr, UriAbsoluteStr, UriAbsoluteString, UriRelativeString,
+use iri_string::{
+    build::Builder,
+    format::ToDedicatedString,
+    types::{IriStr, UriAbsoluteStr, UriReferenceStr, UriReferenceString},
 };
 use url::Url;
 
-use iri_string::build::Builder;
-use iri_string::types::IriStr;
-
-use crate::query_params::ScalarValue;
+use crate::error::*;
+use crate::query_params::{QueryParams, ScalarValue};
 use crate::url::components::UrlComponents;
-use crate::{error::*, query_params::QueryParams};
-
-// TODO: look into re-implementing with UriReferenceString.
 
 #[derive(Clone)]
-pub enum UrlRef {
-    // Use IRI absolute owned string
-    // alternative is to use the UriAbsoluteStr;
-    // can assess later, but we'll mostly be working with
-    // owned strings at this point
-    Absolute(UriAbsoluteString),
-    // Same goes for this relative string, they have a reference
-    // alternative that is UriRelativeString
-    Relative(UriRelativeString),
-}
+pub struct UrlRef(UriReferenceString);
 
-/// When working with this UrlRef, we'll need to handle relative vs absolute
-/// Reqwest always takes absolute Url (url::Url)
 impl UrlRef {
+    pub fn new(s: &str) -> Result<Self, RqxCoreError> {
+        let url_ref = UriReferenceStr::new(s)?.to_owned();
+        Ok(Self(url_ref))
+    }
+
     /// Method for converting from the IRI Uri string to a reqwest-compatible Url.
     ///
     /// Keeping things simple, we'll follow this logic path:
@@ -63,95 +53,62 @@ impl UrlRef {
         }
     }
 
-    /// Method for getting us from a reqwest Url to the UrlRef::Absolute type.
+    /// Method for joining 2 UrlRefs.
     ///
-    /// This should essentially never fail because reqwest returns valid urls.
-    /// Will require property testing as unit tests would like not catch errors.
-    pub fn try_from_url(url: &Url) -> Result<Self, RqxCoreError> {
-        Ok(Self::Absolute(
-            UriAbsoluteStr::new(url.as_str())
-                .map_err(|e| {
-                    RqxCoreError::InvalidURL(format!(
-                        "Could not parse absolute url string from url, {}",
-                        e
-                    ))
-                })?
-                .into(),
-        ))
-    }
-
-    /// Function for parsing from str to UrlRef when the caller context
-    /// is ambiguous.
-    pub fn inferred_parse(s: &str) -> Result<Self, RqxCoreError> {
-        match Self::absolute_from_str(s) {
-            Ok(u) => Ok(u),
-            Err(abs_parse_err) => match Self::relative_from_str(s) {
-                Ok(u) => Ok(u),
-                Err(rel_parse_err) => Err(RqxCoreError::InvalidURL(format!(
-                    "Could not parse string as absolute url nor relative url, {}, {}",
-                    abs_parse_err, rel_parse_err
-                ))),
-            },
+    /// Strategy:
+    /// 1. self and other are both absolute: use other outright
+    /// 2. self is absolute and other is relative: resolve other against self.
+    /// 3. self is relative and other is aboslute: resolve self against other.
+    /// 4. self and other are both relative:
+    ///    - resolve self against a dummy absolute uri (intermediate)
+    ///    - resolve other against the intermediate
+    pub fn join(&self, other: &Self) -> Result<Self, RqxCoreError> {
+        // TODO: determine how we can avoid cloning?
+        // Is it fine to have this function consume both self and other?
+        let self_as_iri = self.0.clone().into_iri();
+        let other_as_iri = other.0.clone().into_iri();
+        match (&self_as_iri, &other_as_iri) {
+            // When both url references are absolute, we simply return the second ("other").
+            // TODO: determine if we'd rather consume "other", or just clone here?
+            (Ok(_), Ok(_)) => Ok(other.clone()),
+            // Common case, where we have the base as absolute and the other as relative,
+            // simply resolve to "join" them.
+            (Ok(self_abs), Err(other_rel)) => {
+                let ref_str = other_rel
+                    .resolve_against(self_abs.to_absolute())
+                    .to_dedicated_string();
+                Ok(Self(ref_str.into()))
+            }
+            (Err(self_rel), Ok(other_abs)) => {
+                let ref_str = self_rel
+                    .resolve_against(other_abs.to_absolute())
+                    .to_dedicated_string();
+                Ok(Self(ref_str.into()))
+            }
+            (Err(self_rel), Err(other_rel)) => {
+                let dummy = UriAbsoluteStr::new("dummy:")?;
+                // Here we create an intermediate by resolving the relative reference from self
+                // against the dummy base.
+                // Then we resolve the relative reference from "other" against that.
+                let ref_str = other_rel
+                    .resolve_against(
+                        self_rel
+                            .resolve_against(dummy)
+                            .to_dedicated_string()
+                            .to_absolute(),
+                    )
+                    .to_dedicated_string();
+                Ok(Self(ref_str.into()))
+            }
         }
     }
 
-    pub fn absolute_from_str(s: &str) -> Result<Self, RqxCoreError> {
-        let raw_abs_str = RiAbsoluteStr::new(&s)
-            .map_err(|e| {
-                RqxCoreError::InvalidURL(format!("Could not parse absolute url from string, {}", e))
-            })?
-            .into();
-        Ok(Self::Absolute(raw_abs_str))
-    }
-
-    pub fn relative_from_str(s: &str) -> Result<Self, RqxCoreError> {
-        let raw_rel_str = RiRelativeStr::new(&s)
-            .map_err(|e| {
-                RqxCoreError::InvalidURL(format!(
-                    "Could not parse relative url reference from string, {}",
-                    e
-                ))
-            })?
-            .into();
-        Ok(Self::Relative(raw_rel_str))
+    pub fn scheme(&self) -> Option<&str> {
+        self.0.scheme_str()
     }
 
     fn as_str(&self) -> &str {
-        match self {
-            UrlRef::Absolute(a) => a.as_str(),
-            UrlRef::Relative(r) => r.as_str(),
-        }
-    }
-
-    pub fn join(&self, other: Self) -> Result<Self, RqxCoreError> {
-        match (self, other) {
-            (_, UrlRef::Absolute(a)) => Ok(UrlRef::Absolute(a)),
-            (UrlRef::Absolute(self_a), UrlRef::Relative(other_r)) => {
-                let resolved = other_r.resolve_against(self_a).to_dedicated_string();
-                let (abs, _fragment) = resolved.to_absolute_and_fragment();
-                Ok(UrlRef::Absolute(abs.to_owned()))
-            }
-            (UrlRef::Relative(self_r), UrlRef::Relative(other_r)) => {
-                let dummy = UriAbsoluteStr::new("dummy:")?;
-                let (intermediate, _) = self_r
-                    .resolve_against(dummy)
-                    .to_dedicated_string()
-                    .to_absolute_and_fragment();
-                let (resolved, _) = other_r
-                    .resolve_against(intermediate)
-                    .to_dedicated_string()
-                    .to_absolute_and_fragment();
-            }
-        }
-    }
-
-    /// Getter for absolute url scheme ("http", "https", etc.)
-    /// TODO: determine if we'd rather raise on relative url vs returning blank?
-    pub fn scheme(&self) -> &str {
-        match self {
-            Self::Absolute(a) => a.scheme_str(),
-            Self::Relative(_) => "",
-        }
+        self.0.as_str()
     }
 
     pub fn username(&self) -> &str {
@@ -169,37 +126,23 @@ impl UrlRef {
     }
 
     fn userinfo(&self) -> Option<&str> {
-        match self.authority_components() {
+        match self.0.authority_components() {
             Some(ac) => ac.userinfo(),
             None => None,
         }
     }
 
     pub fn host(&self) -> &str {
-        match self.authority_components() {
+        match self.0.authority_components() {
             Some(ac) => ac.host(),
             None => "",
         }
     }
 
     pub fn port(&self) -> Option<u16> {
-        match self.authority_components() {
+        match self.0.authority_components() {
             Some(ac) => ac.port().and_then(|p| p.parse().ok()),
             None => None,
-        }
-    }
-
-    fn authority_components(&self) -> Option<iri_string::components::AuthorityComponents<'_>> {
-        match self {
-            UrlRef::Absolute(a) => a.authority_components(),
-            UrlRef::Relative(r) => r.authority_components(),
-        }
-    }
-
-    pub fn path(&self) -> &str {
-        match self {
-            UrlRef::Absolute(a) => a.path_str(),
-            UrlRef::Relative(r) => r.path_str(),
         }
     }
 
@@ -214,24 +157,26 @@ impl UrlRef {
         raw
     }
 
+    pub fn path(&self) -> &str {
+        self.0.path_str()
+    }
+
     pub fn query(&self) -> Option<&str> {
-        match self {
-            UrlRef::Absolute(a) => a.query_str(),
-            UrlRef::Relative(r) => r.query_str(),
-        }
+        self.0.query_str()
     }
 
     pub fn params(&self) -> QueryParams {
         QueryParams::from_query_str(self.query().unwrap_or_default())
     }
 
-    pub fn fragment(&self) -> &str {
-        match self {
-            UrlRef::Absolute(_) => "",
-            UrlRef::Relative(r) => r.fragment_str().unwrap_or_default(),
-        }
+    pub fn fragment(&self) -> Option<&str> {
+        self.0.fragment_str()
     }
+}
 
+/// When working with this UrlRef, we'll need to handle relative vs absolute
+/// Reqwest always takes absolute Url (url::Url)
+impl UrlRef {
     pub fn copy_set_param(
         &self,
         key: &str,
@@ -270,35 +215,15 @@ impl UrlRef {
     }
 
     fn copy_with_params(&self, query_params: QueryParams) -> Result<Self, RqxCoreError> {
-        let mut builder = match self {
-            UrlRef::Absolute(a) => Builder::from(a.as_slice()),
-            UrlRef::Relative(r) => Builder::from(r.as_slice()),
-        };
-
+        let mut builder = Builder::from(self.0.as_slice());
         let query_params_string = query_params.to_string();
-
         builder.query(&query_params_string);
-        let built = builder.build::<IriStr>().map_err(|e| {
-            RqxCoreError::InvalidURL(format!(
-                "Error when building new IRI string from provided, url components, {}",
-                e
-            ))
-        })?;
-
-        match self {
-            UrlRef::Absolute(_) => Self::absolute_from_str(&built.to_string()),
-            UrlRef::Relative(_) => Self::relative_from_str(&built.to_string()),
-        }
+        let built = builder.build::<IriStr>()?.to_string();
+        Ok(Self::new(&built)?)
     }
 
     pub fn copy_with(&self, url_components: UrlComponents) -> Result<Self, RqxCoreError> {
-        let mut builder = match self {
-            UrlRef::Absolute(a) => Builder::from(a.as_slice()),
-            UrlRef::Relative(r) => Builder::from(r.as_slice()),
-        };
-
         let userinfo = &url_components.userinfo();
-
         let UrlComponents {
             scheme,
             host,
@@ -311,6 +236,8 @@ impl UrlRef {
 
         let port_to_set = port.map(|p| p.unwrap_or_default());
         let port_value = port_to_set.map(|p| p.to_string()).unwrap_or_default();
+
+        let mut builder = Builder::from(self.0.as_slice());
 
         if let Some(s) = &scheme {
             builder.scheme(s);
@@ -343,18 +270,8 @@ impl UrlRef {
         if let Some(f) = &fragment {
             builder.fragment(f);
         };
-
-        let built = builder.build::<IriStr>().map_err(|e| {
-            RqxCoreError::InvalidURL(format!(
-                "Error when building new IRI string from provided, url components, {}",
-                e
-            ))
-        })?;
-
-        match self {
-            UrlRef::Absolute(_) => Self::absolute_from_str(&built.to_string()),
-            UrlRef::Relative(_) => Self::relative_from_str(&built.to_string()),
-        }
+        let built = builder.build::<IriStr>()?;
+        Ok(Self::new(&built.to_string())?)
     }
 }
 
@@ -375,5 +292,17 @@ impl PartialEq for UrlRef {
 impl Hash for UrlRef {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.to_string().hash(state);
+    }
+}
+
+impl TryFrom<&url::Url> for UrlRef {
+    type Error = RqxCoreError;
+
+    /// Method for getting us from a reqwest Url to the UrlRef::Absolute type.
+    ///
+    /// This should essentially never fail because reqwest returns valid urls.
+    /// Will require property testing as unit tests would like not catch errors.
+    fn try_from(value: &url::Url) -> Result<Self, Self::Error> {
+        Self::new(value.as_str())
     }
 }

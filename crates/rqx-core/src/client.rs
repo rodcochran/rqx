@@ -456,7 +456,7 @@ mod tests {
         );
         let request = Request::new(
             "GET",
-            UrlRef::absolute_from_str("http://example.test/").unwrap(),
+            UrlRef::new("http://example.test/").unwrap(),
             None,
             None,
             crate::request_components::RequestBody::Empty,

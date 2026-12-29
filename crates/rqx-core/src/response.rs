@@ -226,7 +226,7 @@ impl TryFrom<&Response> for ResponseParts {
         Ok(ResponseParts {
             status_code: response.status().as_u16(),
             headers: Headers::from_header_map(response.headers().clone()),
-            url: UrlRef::try_from_url(&response.url())?,
+            url: UrlRef::try_from(response.url())?,
             elapsed: Duration::ZERO,
             num_retries: 0,
             retry_history: Vec::new(),
