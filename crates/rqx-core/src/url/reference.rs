@@ -4,7 +4,7 @@ use std::hash::{Hash, Hasher};
 use iri_string::{
     build::Builder,
     format::ToDedicatedString,
-    types::{IriStr, UriAbsoluteStr, UriReferenceStr, UriReferenceString},
+    types::{UriAbsoluteStr, UriReferenceStr, UriReferenceString},
 };
 use url::Url;
 
@@ -17,8 +17,12 @@ pub struct UrlRef(UriReferenceString);
 
 impl UrlRef {
     pub fn new(s: &str) -> Result<Self, RqxCoreError> {
-        let url_ref = UriReferenceStr::new(s)?.to_owned();
-        Ok(Self(url_ref))
+        let normalized = match Url::parse(s) {
+            Ok(u) => u.to_string(),
+            Err(url::ParseError::RelativeUrlWithoutBase) => s.to_owned(),
+            Err(e) => return Err(RqxCoreError::InvalidURL(e.to_string())),
+        };
+        Ok(Self(UriReferenceStr::new(&normalized)?.to_owned()))
     }
 
     /// Method for converting from the IRI Uri string to a reqwest-compatible Url.
@@ -117,14 +121,14 @@ impl UrlRef {
 
     pub fn username(&self) -> &str {
         match self.userinfo() {
-            Some(ui) => ui.split(':').nth(0).unwrap_or(""),
+            Some(ui) => ui.split_once(':').map(|t| t.0).unwrap_or_default(),
             None => "",
         }
     }
 
     pub fn password(&self) -> &str {
         match self.userinfo() {
-            Some(ui) => ui.split(':').nth(1).unwrap_or(""),
+            Some(ui) => ui.split_once(':').map(|t| t.1).unwrap_or_default(),
             None => "",
         }
     }
@@ -216,7 +220,7 @@ impl UrlRef {
             Some(p) => {
                 query_params = query_params.merge(&p);
             }
-            None => query_params = QueryParams::default(),
+            None => query_params = query_params.merge(&QueryParams::default()),
         }
         self.copy_with_params(query_params)
     }
@@ -225,7 +229,7 @@ impl UrlRef {
         let mut builder = Builder::from(self.0.as_slice());
         let query_params_string = query_params.to_string();
         builder.query(&query_params_string);
-        let built = builder.build::<IriStr>()?.to_string();
+        let built = builder.build::<UriReferenceStr>()?.to_string();
         Ok(Self::new(&built)?)
     }
 
@@ -277,7 +281,7 @@ impl UrlRef {
         if let Some(f) = &fragment {
             builder.fragment(f);
         };
-        let built = builder.build::<IriStr>()?;
+        let built = builder.build::<UriReferenceStr>()?;
         Ok(Self::new(&built.to_string())?)
     }
 }
