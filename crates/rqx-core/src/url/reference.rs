@@ -1,16 +1,16 @@
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-use futures::stream::AbortHandle;
+use iri_string::format::ToDedicatedString;
 use iri_string::types::{
     RiAbsoluteStr, RiRelativeStr, UriAbsoluteStr, UriAbsoluteString, UriRelativeString,
 };
 use url::Url;
 
-use iri_string::build::{self, Builder};
-use iri_string::types::IriStr;
+use iri_string::build::Builder;
+use iri_string::types::{IriStr, UriReferenceString};
 
-use crate::query_params::{self, ScalarValue};
+use crate::query_params::ScalarValue;
 use crate::url::components::UrlComponents;
 use crate::{error::*, query_params::QueryParams};
 
@@ -78,6 +78,21 @@ impl UrlRef {
         ))
     }
 
+    /// Function for parsing from str to UrlRef when the caller context
+    /// is ambiguous.
+    pub fn inferred_parse(s: &str) -> Result<Self, RqxCoreError> {
+        match Self::absolute_from_str(s) {
+            Ok(u) => Ok(u),
+            Err(abs_parse_err) => match Self::relative_from_str(s) {
+                Ok(u) => Ok(u),
+                Err(rel_parse_err) => Err(RqxCoreError::InvalidURL(format!(
+                    "Could not parse string as absolute url nor relative url, {}, {}",
+                    abs_parse_err, rel_parse_err
+                ))),
+            },
+        }
+    }
+
     pub fn absolute_from_str(s: &str) -> Result<Self, RqxCoreError> {
         let raw_abs_str = RiAbsoluteStr::new(&s)
             .map_err(|e| {
@@ -103,6 +118,29 @@ impl UrlRef {
         match self {
             UrlRef::Absolute(a) => a.as_str(),
             UrlRef::Relative(r) => r.as_str(),
+        }
+    }
+
+    pub fn join(&self, other: Self) -> Result<Self, RqxCoreError> {
+        match (self, other) {
+            (_, UrlRef::Absolute(a)) => Ok(UrlRef::Absolute(a)),
+            (UrlRef::Absolute(self_a), UrlRef::Relative(other_r)) => {
+                let resolved = other_r.resolve_against(self_a).to_dedicated_string();
+                let (abs, _fragment) = resolved.to_absolute_and_fragment();
+                Ok(UrlRef::Absolute(abs.to_owned()))
+            }
+            (UrlRef::Relative(self_r), UrlRef::Relative(other_r)) => {
+                let dummy = UriAbsoluteStr::new("dummy:")?;
+                let (intermediate, _) = self_r
+                    .resolve_against(dummy)
+                    .to_dedicated_string()
+                    .to_absolute_and_fragment();
+                let (resolved, _) = other_r
+                    .resolve_against(intermediate)
+                    .to_dedicated_string()
+                    .to_absolute_and_fragment();
+
+            }
         }
     }
 
