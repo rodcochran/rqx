@@ -65,8 +65,8 @@ impl UrlRef {
     pub fn join(&self, other: &Self) -> Result<Self, RqxCoreError> {
         // TODO: determine how we can avoid cloning?
         // Is it fine to have this function consume both self and other?
-        let self_as_iri = self.0.clone().into_iri();
-        let other_as_iri = other.0.clone().into_iri();
+        let self_as_iri = self.0.as_slice().to_iri();
+        let other_as_iri = other.0.as_slice().to_iri();
         match (&self_as_iri, &other_as_iri) {
             // When both url references are absolute, we simply return the second ("other").
             // TODO: determine if we'd rather consume "other", or just clone here?
@@ -101,6 +101,10 @@ impl UrlRef {
                 Ok(Self(ref_str.into()))
             }
         }
+    }
+
+    pub fn is_absolute_url(&self) -> bool {
+        self.0.as_slice().to_iri().is_ok()
     }
 
     pub fn scheme(&self) -> Option<&str> {
@@ -172,11 +176,14 @@ impl UrlRef {
     pub fn fragment(&self) -> Option<&str> {
         self.0.fragment_str()
     }
-}
 
-/// When working with this UrlRef, we'll need to handle relative vs absolute
-/// Reqwest always takes absolute Url (url::Url)
-impl UrlRef {
+    pub fn masked(&self) -> String {
+        self.0
+            .mask_password()
+            .replace_password("[secure]")
+            .to_string()
+    }
+
     pub fn copy_set_param(
         &self,
         key: &str,

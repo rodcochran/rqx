@@ -197,18 +197,13 @@ impl Client {
     }
 
     fn merge_url(&self, url: UrlRef) -> Result<Url, RqxCoreError> {
-        let (base, relative_reference): (&UrlRef, Option<&UrlRef>) = match &url {
-            UrlRef::Absolute(_) => (&url, None),
-            UrlRef::Relative(_) => match &self.config.base_url {
-                Some(client_base) => (client_base, Some(&url)),
-                None => {
-                    return Err(RqxCoreError::InvalidURL(format!(
-                        "Must specify at least one valid absolute base url"
-                    )));
-                }
-            },
-        };
-        UrlRef::to_url(base, relative_reference)
+        if let Some(base) = &self.config.base_url {
+            UrlRef::to_url(base, Some(&url))
+        } else {
+            Err(RqxCoreError::InvalidArgument(
+                "Cannot call url merge without a base_url set".to_string(),
+            ))
+        }
     }
 
     /// Send a built request — following redirects when asked — and accumulate

@@ -80,7 +80,7 @@ impl PyURL {
 
     #[getter]
     fn scheme(&self) -> &str {
-        self.inner.scheme()
+        self.inner.scheme().unwrap_or_default()
     }
 
     #[getter]
@@ -125,23 +125,17 @@ impl PyURL {
 
     #[getter]
     fn fragment(&self) -> &str {
-        self.inner.fragment()
+        self.inner.fragment().unwrap_or_default()
     }
 
     #[getter]
     fn is_absolute_url(&self) -> bool {
-        match self.inner {
-            UrlRef::Absolute(_) => true,
-            _ => false,
-        }
+        self.inner.is_absolute_url()
     }
 
     #[getter]
     fn is_relative_url(&self) -> bool {
-        match self.inner {
-            UrlRef::Relative(_) => true,
-            _ => false,
-        }
+        !self.inner.is_absolute_url()
     }
 
     #[pyo3(signature = (**kwargs))]
@@ -180,15 +174,13 @@ impl PyURL {
     /// A `str` joins as written: parsing it first would resolve its dot
     /// segments against nothing and lose them.
     fn join(&self, url: &Bound<'_, PyAny>) -> Result<Self, PyRqxError> {
-        let other = match url.cast::<PyString>() {
+        let other_str = match url.cast::<PyString>() {
             Ok(text) => text.to_cow()?.into_owned(),
             Err(_) => url.extract::<Self>()?.inner.to_string(),
         };
-
-        Ok(Self::new(UrlRef::try_from(UrlRef::to_url(
-            &self.inner,
-            other,
-        )?)?))
+        let other = UrlRef::new(&other_str)?;
+        let joined = self.inner.join(&other)?;
+        Ok(Self::new(joined))
     }
 
     fn __str__(&self) -> String {
