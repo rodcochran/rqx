@@ -8,11 +8,13 @@ use iri_string::types::{
 use url::Url;
 
 use iri_string::build::Builder;
-use iri_string::types::{IriStr, UriReferenceString};
+use iri_string::types::IriStr;
 
 use crate::query_params::ScalarValue;
 use crate::url::components::UrlComponents;
 use crate::{error::*, query_params::QueryParams};
+
+// TODO: look into re-implementing with UriReferenceString.
 
 #[derive(Clone)]
 pub enum UrlRef {
@@ -139,7 +141,6 @@ impl UrlRef {
                     .resolve_against(intermediate)
                     .to_dedicated_string()
                     .to_absolute_and_fragment();
-
             }
         }
     }
