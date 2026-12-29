@@ -200,9 +200,7 @@ impl Client {
         if let Some(base) = &self.config.base_url {
             UrlRef::to_url(base, Some(&url))
         } else {
-            Err(RqxCoreError::InvalidArgument(
-                "Cannot call url merge without a base_url set".to_string(),
-            ))
+            UrlRef::to_url(&url, None)
         }
     }
 
