@@ -73,7 +73,6 @@ impl UrlRef {
         let other_as_iri = other.0.as_slice().to_iri();
         match (&self_as_iri, &other_as_iri) {
             // When both url references are absolute, we simply return the second ("other").
-            // TODO: determine if we'd rather consume "other", or just clone here?
             (Ok(_), Ok(_)) => Ok(other.clone()),
             // Common case, where we have the base as absolute and the other as relative,
             // simply resolve to "join" them.
@@ -90,19 +89,35 @@ impl UrlRef {
                 Ok(Self(ref_str.into()))
             }
             (Err(self_rel), Err(other_rel)) => {
-                let dummy = UriAbsoluteStr::new("dummy:")?;
-                // Here we create an intermediate by resolving the relative reference from self
-                // against the dummy base.
-                // Then we resolve the relative reference from "other" against that.
-                let ref_str = other_rel
-                    .resolve_against(
-                        self_rel
-                            .resolve_against(dummy)
-                            .to_dedicated_string()
-                            .to_absolute(),
-                    )
-                    .to_dedicated_string();
-                Ok(Self(ref_str.into()))
+                let dummy = UriAbsoluteStr::new("dummy:/")?;
+
+                // Resolve self against the dummy.
+                let self_resolved_uri = self_rel.resolve_against(dummy).to_dedicated_string();
+                let base = self_resolved_uri.to_absolute();
+
+                // Resolve other against that.
+                let other_resolved = other_rel.resolve_against(base);
+                let joined_uri_string = other_resolved.to_string();
+
+                // Strip the dummy, including its slash if neither input was rooted.
+                let self_resolves_from_root = self.as_str().starts_with('/');
+                let other_resolves_from_root = other.as_str().starts_with('/');
+                let resolves_from_root = self_resolves_from_root || other_resolves_from_root;
+                let dummy_prefix = if resolves_from_root {
+                    "dummy:"
+                } else {
+                    "dummy:/"
+                };
+                let new_relative_str =
+                    joined_uri_string
+                        .strip_prefix(dummy_prefix)
+                        .ok_or_else(|| {
+                            RqxCoreError::InvalidURL(format!(
+                                "Could not strip dummy base from {}",
+                                joined_uri_string
+                            ))
+                        })?;
+                Self::new(new_relative_str)
             }
         }
     }
