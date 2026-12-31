@@ -17,7 +17,7 @@ use crate::retry::{FailureKind, Retry, RetryCounts};
 use crate::streaming::context::Unsent;
 use crate::timeout::Timeout;
 use crate::transport::Transport;
-use crate::url::reference::UrlRef;
+use crate::url::reference::{BaseUrl, UrlRef};
 
 const DEFAULT_TIMEOUT: f64 = 15.0;
 
@@ -25,7 +25,7 @@ const DEFAULT_TIMEOUT: f64 = 15.0;
 pub struct ClientConfig {
     timeout: Timeout,
     redirects: RedirectPolicy,
-    base_url: Option<UrlRef>,
+    base_url: Option<BaseUrl>,
     auth: Auth,
 }
 
@@ -33,7 +33,7 @@ impl ClientConfig {
     pub fn new(
         timeout: Timeout,
         redirects: RedirectPolicy,
-        base_url: Option<UrlRef>,
+        base_url: Option<BaseUrl>,
         auth: Auth,
     ) -> Self {
         Self {
@@ -71,7 +71,7 @@ impl Client {
         }
     }
 
-    pub fn base_url(&self) -> Option<&UrlRef> {
+    pub fn base_url(&self) -> Option<&BaseUrl> {
         self.config.base_url.as_ref()
     }
 
@@ -198,9 +198,9 @@ impl Client {
 
     fn merge_url(&self, url: UrlRef) -> Result<Url, RqxCoreError> {
         if let Some(base) = &self.config.base_url {
-            UrlRef::to_url(base, Some(&url))
+            base.merge(Some(&url))
         } else {
-            UrlRef::to_url(&url, None)
+            url.to_url()
         }
     }
 

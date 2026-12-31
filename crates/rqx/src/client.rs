@@ -10,6 +10,7 @@ use rqx_core::request::Request;
 use rqx_core::request_components::body::RequestBody;
 use rqx_core::timeout::Timeout;
 use rqx_core::transport::{Transport, TransportConfig};
+use rqx_core::url::reference::BaseUrl;
 
 use crate::exceptions::*;
 use crate::py_json::JsonBody;
@@ -49,7 +50,10 @@ impl PyClient {
         transport: Option<PyRef<'_, HTTPTransport>>,
         redirects: Option<PyRedirectPolicy>,
     ) -> Result<Self, PyRqxError> {
-        let parsed_base_url = base_url.map(|b| b.inner);
+        let parsed_base_url = match base_url {
+            Some(b) => Some(BaseUrl::new(b.inner)?),
+            None => None,
+        };
 
         let redirect_policy = PyRedirectPolicy::valid_policy_from_options(
             follow_redirects,
@@ -92,7 +96,7 @@ impl PyClient {
     fn base_url(&self) -> Option<PyURL> {
         // TODO: determine why we have all this indirection here.
         match self.inner.base_url() {
-            Some(base) => Some(PyURL::new(base.clone().to_owned())),
+            Some(base) => Some(PyURL::new(base.as_url_ref().clone())),
             None => None,
         }
     }
@@ -431,7 +435,10 @@ impl PyAsyncClient {
         transport: Option<PyRef<'_, AsyncHTTPTransport>>,
         redirects: Option<PyRedirectPolicy>,
     ) -> Result<Self, PyRqxError> {
-        let parsed_base_url = base_url.map(|b| b.inner);
+        let parsed_base_url = match base_url {
+            Some(b) => Some(BaseUrl::new(b.inner)?),
+            None => None,
+        };
         let redirect_policy = PyRedirectPolicy::valid_policy_from_options(
             follow_redirects,
             max_redirects,
@@ -472,7 +479,7 @@ impl PyAsyncClient {
     fn base_url(&self) -> Option<PyURL> {
         // TODO: determine why we have all this indirection here.
         match self.inner.base_url() {
-            Some(base) => Some(PyURL::new(base.clone().to_owned())),
+            Some(base) => Some(PyURL::new(base.as_url_ref().clone())),
             None => None,
         }
     }
