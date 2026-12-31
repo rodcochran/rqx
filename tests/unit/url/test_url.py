@@ -187,6 +187,18 @@ def test_copy_with_none_drops_the_delimiter_too(component, expected):
     assert str(url) == expected
 
 
+@pytest.mark.parametrize(
+    ("component", "value", "expected"),
+    [
+        ("host", "münich.example", "http://xn--mnich-kva.example/a"),
+        ("path", "/café", "http://example.com/caf%C3%A9"),
+    ],
+)
+def test_copy_with_encodes_unicode(component, value, expected):
+    url = rqx.URL("http://example.com/a").copy_with(**{component: value})
+    assert str(url) == expected
+
+
 def test_copy_with_query_takes_bytes():
     assert rqx.URL("http://example.com/a?z=1").copy_with(query=b"a=2") == (
         "http://example.com/a?a=2"
@@ -237,6 +249,11 @@ def test_copy_merge_params_overwrites_a_shared_key():
     assert rqx.URL("http://example.com/a?x=1").copy_merge_params({"x": "9"}) == (
         "http://example.com/a?x=9"
     )
+
+
+def test_copy_merge_params_with_none_keeps_the_query_as_written():
+    url = rqx.URL("http://example.com/a?flag").copy_merge_params(None)
+    assert str(url) == "http://example.com/a?flag"
 
 
 def test_copy_leaves_the_original_alone():

@@ -242,7 +242,7 @@ impl UrlRef {
             Some(p) => {
                 query_params = query_params.merge(&p);
             }
-            None => query_params = query_params.merge(&QueryParams::default()),
+            None => return Ok(self.clone()),
         }
         self.copy_with_params(query_params)
     }
@@ -320,7 +320,7 @@ impl UrlRef {
                 builder.fragment(f);
             }
         };
-        let built = builder.build::<UriReferenceStr>()?;
+        let built = builder.build::<IriReferenceStr>()?;
         Ok(Self::new(&built.to_string())?)
     }
 }
