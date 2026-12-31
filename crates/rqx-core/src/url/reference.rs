@@ -6,6 +6,7 @@ use iri_string::{
     format::ToDedicatedString,
     types::{IriReferenceStr, UriAbsoluteStr, UriReferenceStr, UriReferenceString},
 };
+use percent_encoding::percent_decode_str;
 use url::Url;
 
 use crate::error::*;
@@ -144,6 +145,10 @@ impl UrlRef {
         }
     }
 
+    pub fn host_without_brackets(&self) -> &str {
+        self.host().trim_matches(['[', ']'])
+    }
+
     pub fn port(&self) -> Option<u16> {
         match self.0.authority_components() {
             Some(ac) => ac.port().and_then(|p| p.parse().ok()),
@@ -152,7 +157,7 @@ impl UrlRef {
     }
 
     pub fn raw_path(&self) -> String {
-        let mut raw = self.path().to_owned();
+        let mut raw = self.0.path_str().to_owned();
         if let Some(q) = self.query() {
             if !q.is_empty() {
                 raw.push('?');
@@ -162,8 +167,12 @@ impl UrlRef {
         raw
     }
 
-    pub fn path(&self) -> &str {
-        self.0.path_str()
+    pub fn path(&self) -> String {
+        let path_str = self.0.path_str();
+        let decoded = percent_decode_str(path_str)
+            .decode_utf8_lossy()
+            .into_owned();
+        decoded
     }
 
     pub fn query(&self) -> Option<&str> {

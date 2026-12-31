@@ -95,7 +95,9 @@ impl PyURL {
 
     #[getter]
     fn host(&self) -> &str {
-        self.inner.host()
+        // We use host_without_brackets for IPv6 URls that have brackets like
+        // this: "http://[::1]:8080/x"
+        self.inner.host_without_brackets()
     }
 
     #[getter]
@@ -104,7 +106,7 @@ impl PyURL {
     }
 
     #[getter]
-    fn path(&self) -> &str {
+    fn path(&self) -> String {
         self.inner.path()
     }
 
