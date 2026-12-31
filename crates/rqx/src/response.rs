@@ -6,6 +6,7 @@ use pyo3::sync::PyOnceLock;
 use pyo3::types::PyBytes;
 
 use rqx_core::response::BufferedResponse;
+use rqx_core::url::reference::UrlRef;
 
 use super::exceptions::PyRqxError;
 use super::headers::PyHeaders;
@@ -48,9 +49,12 @@ impl PyResponse {
     }
 
     #[getter]
-    fn url(&self, py: Python<'_>) -> PyResult<Py<PyURL>> {
+    fn url(&self, py: Python<'_>) -> Result<Py<PyURL>, PyRqxError> {
         self.url_cache
-            .get_or_try_init(py, || Py::new(py, PyURL::new(self.inner.parts.url.clone())))
+            .get_or_try_init(py, || {
+                let url = UrlRef::try_from(&self.inner.parts.url)?;
+                Ok(Py::new(py, PyURL::new(url))?)
+            })
             .map(|url| url.clone_ref(py))
     }
 

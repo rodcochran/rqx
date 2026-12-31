@@ -8,11 +8,10 @@ use encoding_rs::Encoding;
 use http::StatusCode;
 use mime::Mime;
 use reqwest::Response;
+use url::Url;
 
 use super::error::*;
 use super::headers::Headers;
-
-use crate::url::reference::UrlRef;
 
 /// Headers received, body unread. Everything known before the body — status,
 /// headers, cookies, retry telemetry, elapsed — lives in `parts`. `read` buffers
@@ -23,11 +22,11 @@ pub struct PendingResponse {
 }
 
 impl PendingResponse {
-    pub fn new(response: Response) -> Result<Self, RqxCoreError> {
-        Ok(Self {
-            parts: ResponseParts::try_from(&response)?,
+    pub fn new(response: Response) -> Self {
+        Self {
+            parts: ResponseParts::from(&response),
             response,
-        })
+        }
     }
 
     pub fn with_retries(mut self, num_retries: u32, retry_history: Vec<(String, f64)>) -> Self {
@@ -73,7 +72,7 @@ impl BufferedResponse {
 pub struct ResponseParts {
     pub status_code: u16,
     pub headers: Headers,
-    pub url: UrlRef,
+    pub url: Url,
     pub elapsed: Duration,
     pub num_retries: u32,
     pub retry_history: Vec<(String, f64)>,
@@ -218,14 +217,12 @@ impl ResponseParts {
     }
 }
 
-impl TryFrom<&Response> for ResponseParts {
-    type Error = RqxCoreError;
-
-    fn try_from(response: &Response) -> Result<Self, Self::Error> {
-        Ok(ResponseParts {
+impl From<&Response> for ResponseParts {
+    fn from(response: &Response) -> Self {
+        ResponseParts {
             status_code: response.status().as_u16(),
             headers: Headers::from_header_map(response.headers().clone()),
-            url: UrlRef::try_from(response.url())?,
+            url: response.url().clone(),
             elapsed: Duration::ZERO,
             num_retries: 0,
             retry_history: Vec::new(),
@@ -235,6 +232,6 @@ impl TryFrom<&Response> for ResponseParts {
                 .map(|c| (c.name().to_string(), c.value().to_string()))
                 .collect(),
             encoding_override: None,
-        })
+        }
     }
 }

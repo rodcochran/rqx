@@ -10,6 +10,7 @@ use pyo3::prelude::{
 use pyo3::sync::PyOnceLock;
 use pyo3::types::PyBytes;
 use pyo3::{Bound, IntoPyObject, PyErr};
+use rqx_core::url::reference::UrlRef;
 use tokio::sync::Mutex as TokioMutex;
 
 use rqx_core::error::RqxCoreError;
@@ -468,9 +469,12 @@ impl PyStreamResponse {
     }
 
     #[getter]
-    fn url(&self, py: Python<'_>) -> PyResult<Py<PyURL>> {
+    fn url(&self, py: Python<'_>) -> Result<Py<PyURL>, PyRqxError> {
         self.url_cache
-            .get_or_try_init(py, || Py::new(py, PyURL::new(self.parts.url.clone())))
+            .get_or_try_init(py, || {
+                let url = UrlRef::try_from(&self.parts.url)?;
+                Ok(Py::new(py, PyURL::new(url))?)
+            })
             .map(|url| url.clone_ref(py))
     }
 
@@ -785,9 +789,12 @@ impl PyAsyncStreamResponse {
     }
 
     #[getter]
-    fn url(&self, py: Python<'_>) -> PyResult<Py<PyURL>> {
+    fn url(&self, py: Python<'_>) -> Result<Py<PyURL>, PyRqxError> {
         self.url_cache
-            .get_or_try_init(py, || Py::new(py, PyURL::new(self.parts.url.clone())))
+            .get_or_try_init(py, || {
+                let url = UrlRef::try_from(&self.parts.url)?;
+                Ok(Py::new(py, PyURL::new(url))?)
+            })
             .map(|url| url.clone_ref(py))
     }
 

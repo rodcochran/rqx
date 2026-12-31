@@ -228,7 +228,7 @@ impl Client {
         if let Some(retry) = &self.transport.config.retry_config {
             self.send_with_retries(request, retry).await
         } else {
-            Ok(PendingResponse::new(self.send_once(request).await?)?)
+            Ok(PendingResponse::new(self.send_once(request).await?))
         }
     }
 
@@ -373,7 +373,7 @@ impl Client {
             let failure = match self.send_once(new_request).await {
                 Ok(resp) => {
                     if !is_retryable_method {
-                        return Ok(PendingResponse::new(resp)?);
+                        return Ok(PendingResponse::new(resp));
                     }
 
                     let status = resp.status().as_u16();
@@ -383,7 +383,7 @@ impl Client {
                     }
 
                     if !retry.status_forcelist.contains(&status) {
-                        return Ok(PendingResponse::new(resp)?
+                        return Ok(PendingResponse::new(resp)
                             .with_retries(used.total as u32, retry_history));
                     }
 
@@ -425,7 +425,7 @@ impl Client {
                 if retry.status_forcelist.contains(&status) && retry.raise_on_status {
                     return Err(RqxCoreError::MaxRetriesExceeded(exhausted));
                 }
-                Ok(PendingResponse::new(cr)?.with_retries(used.total as u32, retry_history))
+                Ok(PendingResponse::new(cr).with_retries(used.total as u32, retry_history))
             }
             None => Err(RqxCoreError::MaxRetriesExceeded(exhausted)),
         }
