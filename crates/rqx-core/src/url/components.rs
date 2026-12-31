@@ -134,15 +134,4 @@ impl UrlComponents {
         self.query = Self::component_field_str(v);
         self
     }
-
-    // /// method for getting an iri-string compat userinfo string,
-    // /// keeping it here in case it become useful later.
-    // pub(crate) fn userinfo(&self) -> Option<String> {
-    //     match (&self.username, &self.password) {
-    //         (Some(u), Some(p)) => Some(format!("{}:{}", u, p)),
-    //         (Some(u), None) => Some(format!("{}", u)),
-    //         (None, Some(p)) => Some(format!(":{}", p)),
-    //         (None, None) => None,
-    //     }
-    // }
 }
