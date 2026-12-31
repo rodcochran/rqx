@@ -13,8 +13,8 @@ MAX_CONNECTIONS = 1500
 MAXRSS_UNIT = 1 if sys.platform == "darwin" else 1024
 
 
-async def run(client, concurrency, duration):
-    """Requests completed by `concurrency` workers sharing `client` over `duration` seconds."""
+async def run(client, url, concurrency, duration):
+    """Requests for `url` completed by `concurrency` workers sharing `client` over `duration` seconds."""
     count = 0
 
     async def worker():
@@ -22,7 +22,7 @@ async def run(client, concurrency, duration):
         deadline = time.monotonic() + duration
         while time.monotonic() < deadline:
             try:
-                r = await client.get(TARGET_URL)
+                r = await client.get(url)
                 _ = r.content
                 count += 1
             except Exception:
@@ -38,16 +38,24 @@ async def main():
     p.add_argument("--warmup", type=int, default=3)
     p.add_argument("--measure", type=int, default=15)
     p.add_argument("--run", type=int, default=1)
+    p.add_argument(
+        "--base-url",
+        action="store_true",
+        help="request a relative path under a client base_url",
+    )
     args = p.parse_args()
+
+    origin, path = TARGET_URL.rsplit("/", 1)
+    base_url, url = (origin, f"/{path}") if args.base_url else (None, TARGET_URL)
 
     transport = rqx.AsyncHTTPTransport(
         max_connections=MAX_CONNECTIONS,
         max_keepalive_connections=MAX_CONNECTIONS,
     )
-    async with rqx.AsyncClient(transport=transport) as client:
+    async with rqx.AsyncClient(transport=transport, base_url=base_url) as client:
         # Warm up and measure on the same client, so the measured window starts with a warm pool.
-        await run(client, args.c, args.warmup)
-        count = await run(client, args.c, args.measure)
+        await run(client, url, args.c, args.warmup)
+        count = await run(client, url, args.c, args.measure)
 
     peak_rss_mb = (
         resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * MAXRSS_UNIT / (1 << 20)
