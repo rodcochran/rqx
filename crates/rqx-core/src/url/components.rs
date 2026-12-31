@@ -135,12 +135,14 @@ impl UrlComponents {
         self
     }
 
-    pub(crate) fn userinfo(&self) -> Option<String> {
-        match (&self.username, &self.password) {
-            (Some(u), Some(p)) => Some(format!("{}:{}", u, p)),
-            (Some(u), None) => Some(format!("{}", u)),
-            (None, Some(p)) => Some(format!(":{}", p)),
-            (None, None) => None,
-        }
-    }
+    // /// method for getting an iri-string compat userinfo string,
+    // /// keeping it here in case it become useful later.
+    // pub(crate) fn userinfo(&self) -> Option<String> {
+    //     match (&self.username, &self.password) {
+    //         (Some(u), Some(p)) => Some(format!("{}:{}", u, p)),
+    //         (Some(u), None) => Some(format!("{}", u)),
+    //         (None, Some(p)) => Some(format!(":{}", p)),
+    //         (None, None) => None,
+    //     }
+    // }
 }

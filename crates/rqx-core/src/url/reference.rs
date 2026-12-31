@@ -26,10 +26,17 @@ pub struct UrlRef(UriReferenceString);
 
 impl UrlRef {
     pub fn new(s: &str) -> Result<Self, RqxCoreError> {
-        match Url::parse(s) {
-            Ok(url) => Self::try_from(&url),
+        let str_with_encoded_query = match s.split_once('?') {
+            Some((before, query)) => {
+                format!("{before}?{}", utf8_percent_encode(query, &QUERY_CHARS))
+            }
+            None => s.to_owned(),
+        };
+
+        match Url::parse(&str_with_encoded_query) {
+            Ok(url) => Ok(Self(UriReferenceStr::new(url.as_str())?.to_owned())),
             Err(url::ParseError::RelativeUrlWithoutBase) => Ok(Self(
-                IriReferenceStr::new(s)?
+                IriReferenceStr::new(&str_with_encoded_query)?
                     .encode_to_uri()
                     .to_dedicated_string(),
             )),
@@ -345,14 +352,8 @@ impl TryFrom<&url::Url> for UrlRef {
     ///
     /// This should essentially never fail because reqwest returns valid urls.
     /// Will require property testing as unit tests would like not catch errors.
-
     fn try_from(value: &Url) -> Result<Self, Self::Error> {
-        let mut url = value.clone();
-        if let Some(query) = value.query() {
-            let encoded = utf8_percent_encode(query, &QUERY_CHARS).to_string();
-            url.set_query(Some(&encoded));
-        }
-        Ok(Self(UriReferenceStr::new(url.as_str())?.to_owned()))
+        Self::new(value.as_str())
     }
 }
 

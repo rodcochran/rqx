@@ -86,6 +86,16 @@ def test_a_query_rfc_3986_rejects_is_sent(flaky_server, query, expected):
 
 
 @pytest.mark.parametrize(("query", "expected"), LENIENT_QUERIES)
+def test_a_query_rfc_3986_rejects_is_sent_under_a_base_url(
+    flaky_server, query, expected
+):
+    with rqx.Client(base_url=f"{flaky_server}/echo-url/") as client:
+        echoed = client.get(f"/x?{query}").json()
+    assert echoed["path"] == "/echo-url/x"
+    assert parse_qsl(echoed["query"]) == expected
+
+
+@pytest.mark.parametrize(("query", "expected"), LENIENT_QUERIES)
 def test_a_redirect_to_a_query_rfc_3986_rejects_is_followed(
     flaky_server, query, expected
 ):
