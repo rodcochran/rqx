@@ -198,7 +198,7 @@ impl Client {
 
     fn merge_url(&self, url: UrlRef) -> Result<Url, RqxCoreError> {
         if let Some(base) = &self.config.base_url {
-            base.merge(Some(&url))
+            base.merge(&url)
         } else {
             url.to_url()
         }

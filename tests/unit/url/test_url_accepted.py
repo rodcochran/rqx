@@ -54,6 +54,17 @@ def test_a_network_relative_url_does_not_retarget_the_host(flaky_server):
     assert echoed["path"] == "/echo-url/sub"
 
 
+@pytest.mark.parametrize("path", ["/users:batch", "/http://other.example/x"])
+def test_a_relative_path_that_looks_like_a_scheme_stays_under_the_base(
+    flaky_server, path
+):
+    """Without its leading slash, `users:batch` reads as a scheme and
+    `http://other.example/x` as another host (RFC 3986 §4.2)."""
+    with rqx.Client(base_url=f"{flaky_server}/echo-url/") as client:
+        echoed = client.get(path).json()
+    assert echoed["path"] == f"/echo-url{path}"
+
+
 def test_url_query_survives_the_request(flaky_server):
     url = rqx.URL(f"{flaky_server}/echo-url/x").copy_set_param("a", "1")
     assert rqx.get(url).json()["query"] == "a=1"

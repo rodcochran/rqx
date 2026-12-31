@@ -28,7 +28,7 @@ impl UrlRef {
     /// Method for taking the current url and converting to a reqwest-compatible URL
     pub fn to_url(&self) -> Result<Url, RqxCoreError> {
         match Url::parse(self.as_str()) {
-            Ok(url) if url.has_host() => Ok(url),
+            Ok(url) if url.has_authority() => Ok(url),
             Ok(_) | Err(url::ParseError::RelativeUrlWithoutBase) => {
                 Err(RqxCoreError::UnsupportedProtocol(
                     "Request URL is missing an 'http://' or 'https://' protocol.".to_string(),
@@ -47,25 +47,24 @@ impl UrlRef {
     /// 4. self and other are both relative:
     ///    - resolve self against a dummy absolute uri (intermediate)
     ///    - resolve other against the intermediate
+    ///
+    /// TODO: determine how we can avoid cloning?
+    /// Is it fine to have this function consume both self and other?
     pub fn join(&self, other: &Self) -> Result<Self, RqxCoreError> {
-        // TODO: determine how we can avoid cloning?
-        // Is it fine to have this function consume both self and other?
+        if other.as_str().is_empty() {
+            return Ok(self.clone());
+        }
+
         let self_as_iri = self.0.as_slice().to_iri();
         let other_as_iri = other.0.as_slice().to_iri();
         match (&self_as_iri, &other_as_iri) {
-            // When both url references are absolute, we simply return the second ("other").
-            (Ok(_), Ok(_)) => Ok(other.clone()),
+            // When other url reference is absolute, we simply return the second ("other").
+            (_, Ok(_)) => Ok(other.clone()),
             // Common case, where we have the base as absolute and the other as relative,
             // simply resolve to "join" them.
             (Ok(self_abs), Err(other_rel)) => {
                 let ref_str = other_rel
                     .resolve_against(self_abs.to_absolute())
-                    .to_dedicated_string();
-                Ok(Self(ref_str.into()))
-            }
-            (Err(self_rel), Ok(other_abs)) => {
-                let ref_str = self_rel
-                    .resolve_against(other_abs.to_absolute())
                     .to_dedicated_string();
                 Ok(Self(ref_str.into()))
             }
@@ -241,9 +240,6 @@ impl UrlRef {
             ..
         } = url_components;
 
-        let port_to_set = port.map(|p| p.unwrap_or_default());
-        let port_value = port_to_set.map(|p| p.to_string()).unwrap_or_default();
-
         let mut builder = Builder::from(self.0.as_slice());
 
         if let Some(s) = &scheme {
@@ -258,13 +254,17 @@ impl UrlRef {
             builder.host(&h);
         };
 
+        let port_value = port.flatten().map(|p| p.to_string());
         if port.is_some() {
-            if port_to_set.is_some() {
-                builder.port(&port_value);
-            } else {
-                builder.unset_port()
+            match &port_value {
+                Some(p) => {
+                    builder.port(p);
+                }
+                None => {
+                    builder.unset_port();
+                }
             }
-        };
+        }
 
         if let Some(p) = &path {
             builder.path(p);
@@ -348,25 +348,14 @@ impl BaseUrl {
     /// reference fully replaces.
     /// 2. If base is absolute and relative reference is relative, join them.
     /// 3. If base is relative, always err.
-    pub fn merge(&self, relative_reference: Option<&UrlRef>) -> Result<url::Url, RqxCoreError> {
-        // This error could come from a variety of things as a base url must be url::Url
-        // parseable.
-        //
-        // 1. using a relative url as the base: Url::parse() will raise.
-        // 2. invalid base url
-        let base_url = self.0.to_url()?;
-
-        match relative_reference {
-            // Here we can rely on the Url::join() method to parse things out correctly.
-            // This includes full replacement of absolute url being joined onto the base url.
-            Some(rr) => base_url.join(rr.as_str()).map_err(|e| {
-                RqxCoreError::InvalidURL(format!(
-                    "Could not join relative reference to the provided base url, {}",
-                    e
-                ))
-            }),
-            None => Ok(base_url),
+    pub fn merge(&self, url: &UrlRef) -> Result<Url, RqxCoreError> {
+        if url.is_absolute_url() {
+            return url.to_url();
         }
+        // Since url is a valid UrlRef, and we've already confirmed above that its not
+        // absolute, it is guaranteed to be relative.
+        let relative = UrlRef::new(&format!("./{}", url.raw_path().trim_start_matches('/')))?;
+        self.0.join(&relative)?.to_url()
     }
 
     pub fn as_url_ref(&self) -> &UrlRef {
