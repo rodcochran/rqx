@@ -261,6 +261,12 @@ def test_join_with_an_absolute_url_replaces_everything():
     )
 
 
+def test_join_normalizes_a_new_host():
+    url = rqx.URL("http://example.com/a").join("//Other.COM:80/z")
+    assert str(url) == "http://other.com/z"
+    assert url.port is None
+
+
 def test_join_accepts_a_url():
     assert rqx.URL("https://example.com/a/b").join(rqx.URL("c")) == (
         "https://example.com/a/c"

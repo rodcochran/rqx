@@ -62,7 +62,7 @@ impl UrlRef {
     /// Strategy:
     /// 1. self and other are both absolute: use other outright
     /// 2. self is absolute and other is relative: resolve other against self.
-    /// 3. self is relative and other is aboslute: resolve self against other.
+    /// 3. other is aboslute: return other
     /// 4. self and other are both relative:
     ///    - resolve self against a dummy absolute uri (intermediate)
     ///    - resolve other against the intermediate
@@ -82,10 +82,10 @@ impl UrlRef {
             // Common case, where we have the base as absolute and the other as relative,
             // simply resolve to "join" them.
             (Ok(self_abs), Err(other_rel)) => {
-                let ref_str = other_rel
+                let joined = other_rel
                     .resolve_against(self_abs.to_absolute())
-                    .to_dedicated_string();
-                Ok(Self(ref_str.into()))
+                    .to_string();
+                Self::new(&joined)
             }
             (Err(self_rel), Err(other_rel)) => {
                 let dummy = UriAbsoluteStr::new("dummy:/")?;
