@@ -23,12 +23,11 @@ pub struct PendingResponse {
 }
 
 impl PendingResponse {
-    pub fn new(response: Response) -> Self {
-        Self {
-            // TODO: remove this unwrap later.
-            parts: ResponseParts::try_from(&response).unwrap(),
+    pub fn new(response: Response) -> Result<Self, RqxCoreError> {
+        Ok(Self {
+            parts: ResponseParts::try_from(&response)?,
             response,
-        }
+        })
     }
 
     pub fn with_retries(mut self, num_retries: u32, retry_history: Vec<(String, f64)>) -> Self {

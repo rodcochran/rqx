@@ -31,6 +31,12 @@ def test_missing_components_are_empty_strings():
     assert url.query == b""
 
 
+def test_username_without_a_password():
+    url = rqx.URL("http://bob@example.com/a")
+    assert url.username == "bob"
+    assert url.password == ""
+
+
 def test_query_is_bytes():
     assert rqx.URL(FULL).query == b"x=1&y=2"
 
@@ -159,6 +165,28 @@ def test_copy_with_none_drops_userinfo():
     ) == rqx.URL("http://example.com/a")
 
 
+def test_copy_with_username_keeps_the_password():
+    url = rqx.URL("http://u:p@example.com/a").copy_with(username="bob")
+    assert str(url) == "http://bob:p@example.com/a"
+
+
+def test_copy_with_password_keeps_the_username():
+    url = rqx.URL("http://u:p@example.com/a").copy_with(password="new")
+    assert str(url) == "http://u:new@example.com/a"
+
+
+@pytest.mark.parametrize(
+    ("component", "expected"),
+    [
+        ("query", "http://example.com/a#f"),
+        ("fragment", "http://example.com/a?x=1"),
+    ],
+)
+def test_copy_with_none_drops_the_delimiter_too(component, expected):
+    url = rqx.URL("http://example.com/a?x=1#f").copy_with(**{component: None})
+    assert str(url) == expected
+
+
 def test_copy_with_query_takes_bytes():
     assert rqx.URL("http://example.com/a?z=1").copy_with(query=b"a=2") == (
         "http://example.com/a?a=2"
@@ -192,6 +220,11 @@ def test_copy_remove_param_drops_the_key():
     assert rqx.URL("http://example.com/a?x=1&y=2").copy_remove_param("x") == (
         "http://example.com/a?y=2"
     )
+
+
+def test_copy_remove_param_of_the_last_key_drops_the_question_mark():
+    url = rqx.URL("http://example.com/a?x=1").copy_remove_param("x")
+    assert str(url) == "http://example.com/a"
 
 
 def test_copy_merge_params_appends_new_keys():

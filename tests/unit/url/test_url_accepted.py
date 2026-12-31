@@ -7,9 +7,18 @@ against a string still works, so `resp.url == "..."` code is unaffected;
 `resp.url.endswith(...)` needs `str(resp.url)`.
 """
 
+from urllib.parse import parse_qsl
+
 import pytest
 
 import rqx
+
+# Common in real APIs and accepted by `url::Url`, but illegal under RFC 3986.
+LENIENT_QUERIES = [
+    ("a[]=1", [("a[]", "1")]),
+    ("a=x|y", [("a", "x|y")]),
+    ("a={1}", [("a", "{1}")]),
+]
 
 
 def test_response_url_is_a_url(flaky_server):
@@ -68,6 +77,24 @@ def test_a_relative_path_that_looks_like_a_scheme_stays_under_the_base(
 def test_url_query_survives_the_request(flaky_server):
     url = rqx.URL(f"{flaky_server}/echo-url/x").copy_set_param("a", "1")
     assert rqx.get(url).json()["query"] == "a=1"
+
+
+@pytest.mark.parametrize(("query", "expected"), LENIENT_QUERIES)
+def test_a_query_rfc_3986_rejects_is_sent(flaky_server, query, expected):
+    echoed = rqx.get(f"{flaky_server}/echo-url/x?{query}").json()
+    assert parse_qsl(echoed["query"]) == expected
+
+
+@pytest.mark.parametrize(("query", "expected"), LENIENT_QUERIES)
+def test_a_redirect_to_a_query_rfc_3986_rejects_is_followed(
+    flaky_server, query, expected
+):
+    """The server picks this URL, so it must not panic the client."""
+    target = f"{flaky_server}/echo-url/x?{query}"
+    resp = rqx.get(
+        f"{flaky_server}/redirect-to", params={"url": target}, follow_redirects=True
+    )
+    assert parse_qsl(resp.json()["query"]) == expected
 
 
 @pytest.mark.asyncio

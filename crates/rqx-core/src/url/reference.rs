@@ -6,12 +6,20 @@ use iri_string::{
     format::ToDedicatedString,
     types::{IriReferenceStr, UriAbsoluteStr, UriReferenceStr, UriReferenceString},
 };
-use percent_encoding::percent_decode_str;
+use percent_encoding::{AsciiSet, percent_decode_str, utf8_percent_encode};
 use url::Url;
 
 use crate::error::*;
 use crate::query_params::{QueryParams, ScalarValue};
 use crate::url::components::UrlComponents;
+
+/// Characters that show up in QueryParams
+const QUERY_CHARS: AsciiSet = AsciiSet::EMPTY
+    .add(b'[')
+    .add(b']')
+    .add(b'{')
+    .add(b'}')
+    .add(b'|');
 
 #[derive(Clone)]
 pub struct UrlRef(UriReferenceString);
@@ -120,7 +128,7 @@ impl UrlRef {
 
     pub fn username(&self) -> &str {
         match self.userinfo() {
-            Some(ui) => ui.split_once(':').map(|t| t.0).unwrap_or_default(),
+            Some(ui) => ui.split_once(':').map(|t| t.0).unwrap_or(ui),
             None => "",
         }
     }
@@ -235,15 +243,20 @@ impl UrlRef {
     fn copy_with_params(&self, query_params: QueryParams) -> Result<Self, RqxCoreError> {
         let mut builder = Builder::from(self.0.as_slice());
         let query_params_string = query_params.to_string();
-        builder.query(&query_params_string);
+        if query_params_string.is_empty() {
+            builder.unset_query();
+        } else {
+            builder.query(&query_params_string);
+        }
         let built = builder.build::<UriReferenceStr>()?.to_string();
         Ok(Self::new(&built)?)
     }
 
     pub fn copy_with(&self, url_components: UrlComponents) -> Result<Self, RqxCoreError> {
-        let userinfo = &url_components.userinfo();
         let UrlComponents {
             scheme,
+            username,
+            password,
             host,
             port,
             path,
@@ -258,9 +271,12 @@ impl UrlRef {
             builder.scheme(s);
         };
 
-        if let Some(u) = userinfo {
-            builder.userinfo(u);
-        };
+        match (&username, &password) {
+            (Some(u), Some(p)) => builder.userinfo((u.as_str(), p.as_str())),
+            (Some(u), None) => builder.userinfo((u.as_str(), self.password())),
+            (None, Some(p)) => builder.userinfo((self.username(), p.as_str())),
+            (None, None) => {}
+        }
 
         if let Some(h) = &host {
             builder.host(&h);
@@ -283,11 +299,19 @@ impl UrlRef {
         }
 
         if let Some(q) = &query {
-            builder.query(q);
+            if q.is_empty() {
+                builder.unset_query();
+            } else {
+                builder.query(q);
+            }
         };
 
         if let Some(f) = &fragment {
-            builder.fragment(f);
+            if f.is_empty() {
+                builder.unset_fragment();
+            } else {
+                builder.fragment(f);
+            }
         };
         let built = builder.build::<UriReferenceStr>()?;
         Ok(Self::new(&built.to_string())?)
@@ -321,8 +345,14 @@ impl TryFrom<&url::Url> for UrlRef {
     ///
     /// This should essentially never fail because reqwest returns valid urls.
     /// Will require property testing as unit tests would like not catch errors.
+
     fn try_from(value: &Url) -> Result<Self, Self::Error> {
-        Ok(Self(UriReferenceStr::new(value.as_str())?.to_owned()))
+        let mut url = value.clone();
+        if let Some(query) = value.query() {
+            let encoded = utf8_percent_encode(query, &QUERY_CHARS).to_string();
+            url.set_query(Some(&encoded));
+        }
+        Ok(Self(UriReferenceStr::new(url.as_str())?.to_owned()))
     }
 }
 
