@@ -18,14 +18,15 @@ pub struct UrlRef(UriReferenceString);
 
 impl UrlRef {
     pub fn new(s: &str) -> Result<Self, RqxCoreError> {
-        let normalized = match Url::parse(s) {
-            Ok(u) => u.to_string(),
-            Err(url::ParseError::RelativeUrlWithoutBase) => {
-                IriReferenceStr::new(s)?.encode_to_uri().to_string()
-            }
-            Err(e) => return Err(RqxCoreError::InvalidURL(e.to_string())),
-        };
-        Ok(Self(UriReferenceStr::new(&normalized)?.to_owned()))
+        match Url::parse(s) {
+            Ok(url) => Self::try_from(&url),
+            Err(url::ParseError::RelativeUrlWithoutBase) => Ok(Self(
+                IriReferenceStr::new(s)?
+                    .encode_to_uri()
+                    .to_dedicated_string(),
+            )),
+            Err(e) => Err(RqxCoreError::InvalidURL(e.to_string())),
+        }
     }
 
     /// Method for taking the current url and converting to a reqwest-compatible URL
@@ -320,8 +321,8 @@ impl TryFrom<&url::Url> for UrlRef {
     ///
     /// This should essentially never fail because reqwest returns valid urls.
     /// Will require property testing as unit tests would like not catch errors.
-    fn try_from(value: &url::Url) -> Result<Self, Self::Error> {
-        Self::new(value.as_str())
+    fn try_from(value: &Url) -> Result<Self, Self::Error> {
+        Ok(Self(UriReferenceStr::new(value.as_str())?.to_owned()))
     }
 }
 
