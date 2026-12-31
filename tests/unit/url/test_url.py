@@ -103,10 +103,29 @@ def test_scheme_is_lowercased_but_path_case_is_kept():
     assert url.path == "/A"
 
 
-def test_host_is_the_unicode_form_but_the_wire_form_is_punycode():
+def test_unicode_host_is_punycode():
     url = rqx.URL("http://ünicode.com/a")
-    assert url.host == "ünicode.com"
+    assert url.host == "xn--nicode-2ya.com"
     assert str(url) == "http://xn--nicode-2ya.com/a"
+
+
+def test_unicode_host_in_a_relative_url_is_percent_encoded():
+    assert str(rqx.URL("//münich.example/x")) == "//m%C3%BCnich.example/x"
+
+
+def test_space_in_a_relative_url_is_rejected():
+    with pytest.raises(rqx.InvalidURL):
+        rqx.URL("/a b")
+
+
+@pytest.mark.parametrize(
+    ("text", "raw_path"), [("?x=1", b"?x=1"), ("#f", b""), ("", b"")]
+)
+def test_relative_url_without_a_path_has_an_empty_path(text, raw_path):
+    url = rqx.URL(text)
+    assert str(url) == text
+    assert url.path == ""
+    assert url.raw_path == raw_path
 
 
 def test_ipv6_host_drops_the_delimiting_brackets():

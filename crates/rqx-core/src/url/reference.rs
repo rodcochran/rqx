@@ -4,7 +4,7 @@ use std::hash::{Hash, Hasher};
 use iri_string::{
     build::Builder,
     format::ToDedicatedString,
-    types::{UriAbsoluteStr, UriReferenceStr, UriReferenceString},
+    types::{IriReferenceStr, UriAbsoluteStr, UriReferenceStr, UriReferenceString},
 };
 use url::Url;
 
@@ -19,7 +19,9 @@ impl UrlRef {
     pub fn new(s: &str) -> Result<Self, RqxCoreError> {
         let normalized = match Url::parse(s) {
             Ok(u) => u.to_string(),
-            Err(url::ParseError::RelativeUrlWithoutBase) => s.to_owned(),
+            Err(url::ParseError::RelativeUrlWithoutBase) => {
+                IriReferenceStr::new(s)?.encode_to_uri().to_string()
+            }
             Err(e) => return Err(RqxCoreError::InvalidURL(e.to_string())),
         };
         Ok(Self(UriReferenceStr::new(&normalized)?.to_owned()))

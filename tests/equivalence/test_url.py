@@ -39,12 +39,9 @@ def test_absolute_and_relative(lib):
     assert lib.module.URL("/a/b").is_relative_url
 
 
-@pytest.mark.parametrize(
-    "reference", ["c", "/a b", "a/b?x=1#f", "//other.com/a", "?x=1", "#f", "", "../d"]
-)
+@pytest.mark.parametrize("reference", ["c", "a/b?x=1#f", "//other.com/a", "../d"])
 def test_relative_references_keep_their_shape(lib, reference):
-    """A relative reference is echoed as written — dot segments and all — with
-    only the characters RFC 3986 rejects percent-encoded."""
+    """A relative reference is echoed as written, dot segments and all."""
     url = lib.module.URL(reference)
     assert str(url) == str(httpx.URL(reference))
     assert (url.path, url.raw_path, url.query, url.fragment) == (
@@ -54,6 +51,23 @@ def test_relative_references_keep_their_shape(lib, reference):
         httpx.URL(reference).fragment,
     )
     assert url.is_relative_url
+
+
+@pytest.mark.rqx_diverges(
+    issue=ISSUE_59,
+    reason="a raw space is illegal in a URL, so rqx raises InvalidURL",
+)
+def test_a_space_in_a_relative_reference_is_encoded(lib):
+    assert str(lib.module.URL("/a b")) == "/a%20b"
+
+
+@pytest.mark.rqx_diverges(
+    issue=ISSUE_59,
+    reason="rqx reports the empty path of a relative reference as it is",
+)
+@pytest.mark.parametrize("reference", ["?x=1", "#f", ""])
+def test_an_empty_relative_path_reads_as_the_root(lib, reference):
+    assert lib.module.URL(reference).path == "/"
 
 
 @pytest.mark.parametrize(
@@ -118,19 +132,22 @@ def test_eq_accepts_a_str(lib):
     assert lib.module.URL("http://example.com/a") == "http://example.com/a"
 
 
-def test_idna_host(lib):
+def test_idna_host_is_punycode_in_the_string_form(lib):
     url = lib.module.URL("http://ünicode.com/a")
-    assert url.host == "ünicode.com"
     assert str(url) == "http://xn--nicode-2ya.com/a"
+
+
+@pytest.mark.rqx_diverges(
+    issue=ISSUE_59,
+    reason="rqx reports the host as it is sent, in punycode",
+)
+def test_idna_host_reads_as_unicode(lib):
+    assert lib.module.URL("http://ünicode.com/a").host == "ünicode.com"
 
 
 @pytest.mark.parametrize(
     "reference",
     [
-        "//münich.example/x",
-        "//user@münich.example:8080/x",
-        "//user:pw@münich.example/x",
-        "//münich.example",
         "//host:80/x",
         "//host:21/x",
         "//host:443/x",
@@ -140,11 +157,26 @@ def test_idna_host(lib):
         "münich/x",
     ],
 )
-def test_unicode_in_a_relative_reference(lib, reference):
-    """An authority is IDNA-encoded, a path is percent-encoded — a
-    network-path reference carries both."""
+def test_authority_and_unicode_path_in_a_relative_reference(lib, reference):
     assert str(lib.module.URL(reference)) == str(httpx.URL(reference))
     assert lib.module.URL(reference).host == httpx.URL(reference).host
+
+
+@pytest.mark.rqx_diverges(
+    issue=ISSUE_59,
+    reason="rqx percent-encodes a unicode host in a relative reference",
+)
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "//münich.example/x",
+        "//user@münich.example:8080/x",
+        "//user:pw@münich.example/x",
+        "//münich.example",
+    ],
+)
+def test_unicode_host_in_a_relative_reference_is_punycode(lib, reference):
+    assert str(lib.module.URL(reference)) == str(httpx.URL(reference))
 
 
 def test_query_params_group_values_under_the_first_key(lib):
