@@ -21,8 +21,14 @@ const QUERY_CHARS: AsciiSet = AsciiSet::EMPTY
     .add(b'}')
     .add(b'|');
 
+// #[derive(Clone)]
+// pub struct UrlRef(UriReferenceString);
+
 #[derive(Clone)]
-pub struct UrlRef(UriReferenceString);
+pub struct UrlRef {
+    inner: UriReferenceString,
+    cached_url: Option<Url>,
+}
 
 impl UrlRef {
     pub fn new(s: &str) -> Result<Self, RqxCoreError> {
@@ -34,18 +40,28 @@ impl UrlRef {
         };
 
         match Url::parse(&str_with_encoded_query) {
-            Ok(url) => Ok(Self(UriReferenceStr::new(url.as_str())?.to_owned())),
-            Err(url::ParseError::RelativeUrlWithoutBase) => Ok(Self(
-                IriReferenceStr::new(&str_with_encoded_query)?
+            Ok(url) => Ok(Self {
+                inner: UriReferenceStr::new(url.as_str())?.to_owned(),
+                cached_url: Some(url),
+            }),
+            Err(url::ParseError::RelativeUrlWithoutBase) => Ok(Self {
+                inner: IriReferenceStr::new(&str_with_encoded_query)?
                     .encode_to_uri()
                     .to_dedicated_string(),
-            )),
+                cached_url: None,
+            }),
             Err(e) => Err(RqxCoreError::InvalidURL(e.to_string())),
         }
     }
 
     /// Method for taking the current url and converting to a reqwest-compatible URL
     pub fn to_url(&self) -> Result<Url, RqxCoreError> {
+        if let Some(u) = &self.cached_url {
+            if u.has_authority() {
+                return Ok(u.clone());
+            }
+        }
+
         match Url::parse(self.as_str()) {
             Ok(url) if url.has_authority() => Ok(url),
             Ok(_) | Err(url::ParseError::RelativeUrlWithoutBase) => {
@@ -74,8 +90,8 @@ impl UrlRef {
             return Ok(self.clone());
         }
 
-        let self_as_iri = self.0.as_slice().to_iri();
-        let other_as_iri = other.0.as_slice().to_iri();
+        let self_as_iri = self.inner.as_slice().to_iri();
+        let other_as_iri = other.inner.as_slice().to_iri();
         match (&self_as_iri, &other_as_iri) {
             // When other url reference is absolute, we simply return the second ("other").
             (_, Ok(_)) => Ok(other.clone()),
@@ -122,15 +138,15 @@ impl UrlRef {
     }
 
     pub fn is_absolute_url(&self) -> bool {
-        self.0.as_slice().to_iri().is_ok()
+        self.inner.as_slice().to_iri().is_ok()
     }
 
     pub fn scheme(&self) -> Option<&str> {
-        self.0.scheme_str()
+        self.inner.scheme_str()
     }
 
     fn as_str(&self) -> &str {
-        self.0.as_str()
+        self.inner.as_str()
     }
 
     pub fn username(&self) -> &str {
@@ -148,14 +164,14 @@ impl UrlRef {
     }
 
     fn userinfo(&self) -> Option<&str> {
-        match self.0.authority_components() {
+        match self.inner.authority_components() {
             Some(ac) => ac.userinfo(),
             None => None,
         }
     }
 
     pub fn host(&self) -> &str {
-        match self.0.authority_components() {
+        match self.inner.authority_components() {
             Some(ac) => ac.host(),
             None => "",
         }
@@ -166,14 +182,14 @@ impl UrlRef {
     }
 
     pub fn port(&self) -> Option<u16> {
-        match self.0.authority_components() {
+        match self.inner.authority_components() {
             Some(ac) => ac.port().and_then(|p| p.parse().ok()),
             None => None,
         }
     }
 
     pub fn raw_path(&self) -> String {
-        let mut raw = self.0.path_str().to_owned();
+        let mut raw = self.inner.path_str().to_owned();
         if let Some(q) = self.query() {
             if !q.is_empty() {
                 raw.push('?');
@@ -184,7 +200,7 @@ impl UrlRef {
     }
 
     pub fn path(&self) -> String {
-        let path_str = self.0.path_str();
+        let path_str = self.inner.path_str();
         let decoded = percent_decode_str(path_str)
             .decode_utf8_lossy()
             .into_owned();
@@ -192,7 +208,7 @@ impl UrlRef {
     }
 
     pub fn query(&self) -> Option<&str> {
-        self.0.query_str()
+        self.inner.query_str()
     }
 
     pub fn params(&self) -> QueryParams {
@@ -200,11 +216,11 @@ impl UrlRef {
     }
 
     pub fn fragment(&self) -> Option<&str> {
-        self.0.fragment_str()
+        self.inner.fragment_str()
     }
 
     pub fn masked(&self) -> String {
-        self.0
+        self.inner
             .mask_password()
             .replace_password("[secure]")
             .to_string()
@@ -248,18 +264,100 @@ impl UrlRef {
     }
 
     fn copy_with_params(&self, query_params: QueryParams) -> Result<Self, RqxCoreError> {
-        let mut builder = Builder::from(self.0.as_slice());
-        let query_params_string = query_params.to_string();
-        if query_params_string.is_empty() {
-            builder.unset_query();
-        } else {
-            builder.query(&query_params_string);
-        }
-        let built = builder.build::<UriReferenceStr>()?.to_string();
-        Ok(Self::new(&built)?)
+        self.copy_with(UrlComponents {
+            query: Some(query_params.to_string()),
+            ..Default::default()
+        })
     }
 
-    pub fn copy_with(&self, url_components: UrlComponents) -> Result<Self, RqxCoreError> {
+    pub fn copy_with(&self, to_add: UrlComponents) -> Result<Self, RqxCoreError> {
+        Self::from_components(UrlComponents {
+            scheme: to_add.scheme.or_else(|| self.scheme().map(str::to_owned)),
+            username: to_add.username.or_else(|| Some(self.username().to_owned())),
+            password: to_add.password.or_else(|| Some(self.password().to_owned())),
+            host: to_add.host.or_else(|| {
+                self.inner
+                    .authority_components()
+                    .map(|a| a.host().to_owned())
+            }),
+            port: to_add.port.or_else(|| Some(self.port())),
+            path: to_add
+                .path
+                .or_else(|| Some(self.inner.path_str().to_owned())),
+            query: to_add.query.or_else(|| self.query().map(str::to_owned)),
+            fragment: to_add
+                .fragment
+                .or_else(|| self.fragment().map(str::to_owned)),
+        })
+    }
+
+    // pub fn copy_with(&self, url_components: UrlComponents) -> Result<Self, RqxCoreError> {
+    //     let UrlComponents {
+    //         scheme,
+    //         username,
+    //         password,
+    //         host,
+    //         port,
+    //         path,
+    //         query,
+    //         fragment,
+    //         ..
+    //     } = url_components;
+
+    //     let mut builder = Builder::from(self.inner.as_slice());
+
+    //     if let Some(s) = &scheme {
+    //         builder.scheme(s);
+    //     };
+
+    //     match (&username, &password) {
+    //         (Some(u), Some(p)) => builder.userinfo((u.as_str(), p.as_str())),
+    //         (Some(u), None) => builder.userinfo((u.as_str(), self.password())),
+    //         (None, Some(p)) => builder.userinfo((self.username(), p.as_str())),
+    //         (None, None) => {}
+    //     }
+
+    //     if let Some(h) = &host {
+    //         builder.host(&h);
+    //     };
+
+    //     let port_value = port.flatten().map(|p| p.to_string());
+    //     if port.is_some() {
+    //         match &port_value {
+    //             Some(p) => {
+    //                 builder.port(p);
+    //             }
+    //             None => {
+    //                 builder.unset_port();
+    //             }
+    //         }
+    //     }
+
+    //     if let Some(p) = &path {
+    //         builder.path(p);
+    //     }
+
+    //     if let Some(q) = &query {
+    //         if q.is_empty() {
+    //             builder.unset_query();
+    //         } else {
+    //             builder.query(q);
+    //         }
+    //     };
+
+    //     if let Some(f) = &fragment {
+    //         if f.is_empty() {
+    //             builder.unset_fragment();
+    //         } else {
+    //             builder.fragment(f);
+    //         }
+    //     };
+    //     let built = builder.build::<IriReferenceStr>()?;
+    //     Ok(Self::new(&built.to_string())?)
+    // }
+
+    /// Build a URL from its parts. Empty login, query and fragment parts are left out.
+    pub fn from_components(components: UrlComponents) -> Result<Self, RqxCoreError> {
         let UrlComponents {
             scheme,
             username,
@@ -269,59 +367,33 @@ impl UrlRef {
             path,
             query,
             fragment,
-            ..
-        } = url_components;
+        } = components;
+        let username = username.unwrap_or_default();
+        let password = password.filter(|p| !p.is_empty());
 
-        let mut builder = Builder::from(self.0.as_slice());
-
+        let mut builder = Builder::new();
         if let Some(s) = &scheme {
             builder.scheme(s);
-        };
-
-        match (&username, &password) {
-            (Some(u), Some(p)) => builder.userinfo((u.as_str(), p.as_str())),
-            (Some(u), None) => builder.userinfo((u.as_str(), self.password())),
-            (None, Some(p)) => builder.userinfo((self.username(), p.as_str())),
-            (None, None) => {}
         }
-
+        if !username.is_empty() || password.is_some() {
+            builder.userinfo((username.as_str(), password.as_deref()));
+        }
         if let Some(h) = &host {
-            builder.host(&h);
-        };
-
-        let port_value = port.flatten().map(|p| p.to_string());
-        if port.is_some() {
-            match &port_value {
-                Some(p) => {
-                    builder.port(p);
-                }
-                None => {
-                    builder.unset_port();
-                }
-            }
+            builder.host(h);
         }
-
+        if let Some(p) = port.flatten() {
+            builder.port(p);
+        }
         if let Some(p) = &path {
             builder.path(p);
         }
-
-        if let Some(q) = &query {
-            if q.is_empty() {
-                builder.unset_query();
-            } else {
-                builder.query(q);
-            }
-        };
-
-        if let Some(f) = &fragment {
-            if f.is_empty() {
-                builder.unset_fragment();
-            } else {
-                builder.fragment(f);
-            }
-        };
-        let built = builder.build::<IriReferenceStr>()?;
-        Ok(Self::new(&built.to_string())?)
+        if let Some(q) = query.as_deref().filter(|q| !q.is_empty()) {
+            builder.query(q);
+        }
+        if let Some(f) = fragment.as_deref().filter(|f| !f.is_empty()) {
+            builder.fragment(f);
+        }
+        Self::new(&builder.build::<IriReferenceStr>()?.to_string())
     }
 }
 
@@ -370,12 +442,12 @@ impl BaseUrl {
             )));
         }
         // If the base url already ends with a slash, then we can return it.
-        if url.0.path_str().ends_with('/') {
+        if url.inner.path_str().ends_with('/') {
             return Ok(Self(url));
         }
 
         // Create the new url with a slash and return that.
-        let url_with_slash = format!("{}/", url.0.path_str());
+        let url_with_slash = format!("{}/", url.inner.path_str());
         let url_ref_with_slash = url.copy_with(UrlComponents {
             path: Some(url_with_slash),
             ..Default::default()

@@ -63,6 +63,11 @@ impl PyURL {
     pub fn new(url: UrlRef) -> Self {
         Self { inner: url }
     }
+
+    fn from_kwargs(kwargs: Option<&Bound<'_, PyDict>>) -> Result<Self, PyRqxError> {
+        let components = UrlComponents::from_hash_map(UrlKwargs::extract(kwargs)?.inner)?;
+        Ok(Self::new(UrlRef::from_components(components)?))
+    }
 }
 
 #[pymethods]
@@ -70,12 +75,11 @@ impl PyURL {
     #[new]
     #[pyo3(signature = (url=None, **kwargs))]
     fn py_new(url: Option<PyURL>, kwargs: Option<&Bound<'_, PyDict>>) -> Result<Self, PyRqxError> {
-        let base = match url {
-            Some(url) => url,
-            // TODO: determine why this logic is here...
-            None => Self::new(UrlRef::new("")?),
-        };
-        base.copy_with(kwargs)
+        match (url, kwargs) {
+            (Some(url), None) => Ok(url),
+            (Some(url), Some(_)) => url.copy_with(kwargs),
+            (None, _) => Self::from_kwargs(kwargs),
+        }
     }
 
     #[getter]
@@ -175,14 +179,8 @@ impl PyURL {
 
     /// A `str` joins as written: parsing it first would resolve its dot
     /// segments against nothing and lose them.
-    fn join(&self, url: &Bound<'_, PyAny>) -> Result<Self, PyRqxError> {
-        let other_str = match url.cast::<PyString>() {
-            Ok(text) => text.to_cow()?.into_owned(),
-            Err(_) => url.extract::<Self>()?.inner.to_string(),
-        };
-        let other = UrlRef::new(&other_str)?;
-        let joined = self.inner.join(&other)?;
-        Ok(Self::new(joined))
+    fn join(&self, url: PyURL) -> Result<Self, PyRqxError> {
+        Ok(Self::new(self.inner.join(&url.inner)?))
     }
 
     fn __str__(&self) -> String {
