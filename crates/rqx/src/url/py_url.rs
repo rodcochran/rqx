@@ -66,7 +66,7 @@ impl PyURL {
 
     fn from_kwargs(kwargs: Option<&Bound<'_, PyDict>>) -> Result<Self, PyRqxError> {
         let components = UrlComponents::from_hash_map(UrlKwargs::extract(kwargs)?.inner)?;
-        Ok(Self::new(UrlRef::from_components(components)?))
+        Ok(Self::new(UrlRef::try_from(components)?))
     }
 }
 

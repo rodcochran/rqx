@@ -21,9 +21,6 @@ const QUERY_CHARS: AsciiSet = AsciiSet::EMPTY
     .add(b'}')
     .add(b'|');
 
-// #[derive(Clone)]
-// pub struct UrlRef(UriReferenceString);
-
 #[derive(Clone)]
 pub struct UrlRef {
     inner: UriReferenceString,
@@ -264,100 +261,119 @@ impl UrlRef {
     }
 
     fn copy_with_params(&self, query_params: QueryParams) -> Result<Self, RqxCoreError> {
-        self.copy_with(UrlComponents {
-            query: Some(query_params.to_string()),
-            ..Default::default()
-        })
+        let mut builder = Builder::from(self.inner.as_slice());
+        let query_params_string = query_params.to_string();
+        if query_params_string.is_empty() {
+            builder.unset_query();
+        } else {
+            builder.query(&query_params_string);
+        }
+        let built = builder.build::<UriReferenceStr>()?.to_string();
+        Ok(Self::new(&built)?)
     }
 
-    pub fn copy_with(&self, to_add: UrlComponents) -> Result<Self, RqxCoreError> {
-        Self::from_components(UrlComponents {
-            scheme: to_add.scheme.or_else(|| self.scheme().map(str::to_owned)),
-            username: to_add.username.or_else(|| Some(self.username().to_owned())),
-            password: to_add.password.or_else(|| Some(self.password().to_owned())),
-            host: to_add.host.or_else(|| {
-                self.inner
-                    .authority_components()
-                    .map(|a| a.host().to_owned())
-            }),
-            port: to_add.port.or_else(|| Some(self.port())),
-            path: to_add
-                .path
-                .or_else(|| Some(self.inner.path_str().to_owned())),
-            query: to_add.query.or_else(|| self.query().map(str::to_owned)),
-            fragment: to_add
-                .fragment
-                .or_else(|| self.fragment().map(str::to_owned)),
-        })
+    pub fn copy_with(&self, url_components: UrlComponents) -> Result<Self, RqxCoreError> {
+        let UrlComponents {
+            scheme,
+            username,
+            password,
+            host,
+            port,
+            path,
+            query,
+            fragment,
+            ..
+        } = url_components;
+
+        let mut builder = Builder::from(self.inner.as_slice());
+
+        if let Some(s) = &scheme {
+            builder.scheme(s);
+        };
+
+        match (&username, &password) {
+            (Some(u), Some(p)) => builder.userinfo((u.as_str(), p.as_str())),
+            (Some(u), None) => builder.userinfo((u.as_str(), self.password())),
+            (None, Some(p)) => builder.userinfo((self.username(), p.as_str())),
+            (None, None) => {}
+        }
+
+        if let Some(h) = &host {
+            builder.host(&h);
+        };
+
+        let port_value = port.flatten().map(|p| p.to_string());
+        if port.is_some() {
+            match &port_value {
+                Some(p) => {
+                    builder.port(p);
+                }
+                None => {
+                    builder.unset_port();
+                }
+            }
+        }
+
+        if let Some(p) = &path {
+            builder.path(p);
+        }
+
+        if let Some(q) = &query {
+            if q.is_empty() {
+                builder.unset_query();
+            } else {
+                builder.query(q);
+            }
+        };
+
+        if let Some(f) = &fragment {
+            if f.is_empty() {
+                builder.unset_fragment();
+            } else {
+                builder.fragment(f);
+            }
+        };
+        let built = builder.build::<IriReferenceStr>()?;
+        Ok(Self::new(&built.to_string())?)
     }
+}
 
-    // pub fn copy_with(&self, url_components: UrlComponents) -> Result<Self, RqxCoreError> {
-    //     let UrlComponents {
-    //         scheme,
-    //         username,
-    //         password,
-    //         host,
-    //         port,
-    //         path,
-    //         query,
-    //         fragment,
-    //         ..
-    //     } = url_components;
+impl fmt::Display for UrlRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
-    //     let mut builder = Builder::from(self.inner.as_slice());
+impl Eq for UrlRef {}
 
-    //     if let Some(s) = &scheme {
-    //         builder.scheme(s);
-    //     };
+impl PartialEq for UrlRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.to_string() == other.to_string()
+    }
+}
 
-    //     match (&username, &password) {
-    //         (Some(u), Some(p)) => builder.userinfo((u.as_str(), p.as_str())),
-    //         (Some(u), None) => builder.userinfo((u.as_str(), self.password())),
-    //         (None, Some(p)) => builder.userinfo((self.username(), p.as_str())),
-    //         (None, None) => {}
-    //     }
+impl Hash for UrlRef {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.to_string().hash(state);
+    }
+}
 
-    //     if let Some(h) = &host {
-    //         builder.host(&h);
-    //     };
+impl TryFrom<&url::Url> for UrlRef {
+    type Error = RqxCoreError;
 
-    //     let port_value = port.flatten().map(|p| p.to_string());
-    //     if port.is_some() {
-    //         match &port_value {
-    //             Some(p) => {
-    //                 builder.port(p);
-    //             }
-    //             None => {
-    //                 builder.unset_port();
-    //             }
-    //         }
-    //     }
+    /// Method for getting us from a reqwest Url to the UrlRef::Absolute type.
+    ///
+    /// This should essentially never fail because reqwest returns valid urls.
+    /// Will require property testing as unit tests would like not catch errors.
+    fn try_from(value: &Url) -> Result<Self, Self::Error> {
+        Self::new(value.as_str())
+    }
+}
 
-    //     if let Some(p) = &path {
-    //         builder.path(p);
-    //     }
+impl TryFrom<UrlComponents> for UrlRef {
+    type Error = RqxCoreError;
 
-    //     if let Some(q) = &query {
-    //         if q.is_empty() {
-    //             builder.unset_query();
-    //         } else {
-    //             builder.query(q);
-    //         }
-    //     };
-
-    //     if let Some(f) = &fragment {
-    //         if f.is_empty() {
-    //             builder.unset_fragment();
-    //         } else {
-    //             builder.fragment(f);
-    //         }
-    //     };
-    //     let built = builder.build::<IriReferenceStr>()?;
-    //     Ok(Self::new(&built.to_string())?)
-    // }
-
-    /// Build a URL from its parts. Empty login, query and fragment parts are left out.
-    pub fn from_components(components: UrlComponents) -> Result<Self, RqxCoreError> {
+    fn try_from(components: UrlComponents) -> Result<Self, Self::Error> {
         let UrlComponents {
             scheme,
             username,
@@ -397,38 +413,11 @@ impl UrlRef {
     }
 }
 
-impl fmt::Display for UrlRef {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl Eq for UrlRef {}
-
-impl PartialEq for UrlRef {
-    fn eq(&self, other: &Self) -> bool {
-        self.to_string() == other.to_string()
-    }
-}
-
-impl Hash for UrlRef {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.to_string().hash(state);
-    }
-}
-
-impl TryFrom<&url::Url> for UrlRef {
-    type Error = RqxCoreError;
-
-    /// Method for getting us from a reqwest Url to the UrlRef::Absolute type.
-    ///
-    /// This should essentially never fail because reqwest returns valid urls.
-    /// Will require property testing as unit tests would like not catch errors.
-    fn try_from(value: &Url) -> Result<Self, Self::Error> {
-        Self::new(value.as_str())
-    }
-}
-
+/// A BaseUrl in the httpx sense is something that can be set on the client,
+/// and must be an absolute Url.
+///
+/// So we maintain that this will enforce an absolute Url but get all of the benefits
+/// of being a UrlRef type.
 #[derive(Clone)]
 pub struct BaseUrl(UrlRef);
 
