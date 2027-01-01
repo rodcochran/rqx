@@ -226,12 +226,12 @@ impl<'a> TryFrom<&'a str> for UrlComponents {
     fn try_from(value: &str) -> Result<Self, RqxCoreError> {
         let mut parser = UrlParser::new(value);
 
-        let fragment = parser.split_and_attach_fragment();
-        let query = parser.split_and_attach_query();
-        let scheme = parser.split_and_attach_scheme();
-        let path = parser.split_and_attach_path();
-        let (user, password) = parser.split_and_attach_authority_info();
-        let (host, port) = parser.split_and_attach_host_and_port()?;
+        parser.split_and_attach_fragment();
+        parser.split_and_attach_query();
+        parser.split_and_attach_scheme();
+        parser.split_and_attach_path();
+        parser.split_and_attach_authority_info();
+        parser.split_and_attach_host_and_port()?;
 
         return Ok(parser.url_components);
     }
@@ -271,9 +271,9 @@ impl<'a> UrlParser<'a> {
     ///     "http://bob:pw@x.com:80/a b?q=1#top"
     /// after:
     ///     "http://bob:pw@x.com:80/a b?q=1"
-    fn split_and_attach_fragment(&mut self) -> Option<&'a str> {
+    fn split_and_attach_fragment(&mut self) {
         if self.fragment_parsed {
-            return None;
+            return;
         }
 
         match self.raw_str.split_once('#') {
@@ -281,11 +281,9 @@ impl<'a> UrlParser<'a> {
                 self.url_components.fragment = Some(s.1.to_owned());
                 self.raw_str = s.0;
                 self.fragment_parsed = true;
-                Some(s.1)
             }
             None => {
                 self.fragment_parsed = true;
-                None
             }
         }
     }
@@ -295,7 +293,10 @@ impl<'a> UrlParser<'a> {
     ///     "http://bob:pw@x.com:80/a b?q=1"
     /// after:
     ///     "http://bob:pw@x.com:80/a b"
-    fn split_and_attach_query(&mut self) -> Option<&'a str> {
+    fn split_and_attach_query(&mut self) {
+        if self.query_parsed {
+            return;
+        }
         if !self.fragment_parsed {
             self.split_and_attach_fragment();
         }
@@ -306,11 +307,9 @@ impl<'a> UrlParser<'a> {
                     .with_query(&Some(UrlComponentValue::from(s.1)));
                 self.raw_str = s.0;
                 self.query_parsed = true;
-                Some(s.1)
             }
             None => {
                 self.query_parsed = true;
-                None
             }
         }
     }
@@ -320,7 +319,11 @@ impl<'a> UrlParser<'a> {
     ///     "http://bob:pw@x.com:80/a b"
     /// after:
     ///     "//bob:pw@x.com:80/a b"
-    fn split_and_attach_scheme(&mut self) -> Option<&'a str> {
+    fn split_and_attach_scheme(&mut self) {
+        if self.scheme_parsed {
+            return;
+        }
+
         if !self.query_parsed {
             self.split_and_attach_query();
         };
@@ -332,11 +335,9 @@ impl<'a> UrlParser<'a> {
                 self.url_components
                     .with_scheme(&Some(UrlComponentValue::from(s.0)));
                 self.scheme_parsed = true;
-                Some(s.1)
             }
             _ => {
                 self.scheme_parsed = true;
-                None
             }
         }
     }
@@ -346,7 +347,11 @@ impl<'a> UrlParser<'a> {
     ///     "//bob:pw@x.com:80/a b"
     /// after:
     ///     "bob:pw@x.com:80"
-    fn split_and_attach_path(&mut self) -> Option<&'a str> {
+    fn split_and_attach_path(&mut self) {
+        if self.path_parsed {
+            return;
+        }
+
         if !self.scheme_parsed {
             self.split_and_attach_scheme();
         };
@@ -361,7 +366,6 @@ impl<'a> UrlParser<'a> {
 
                 self.raw_str = authority;
                 self.path_parsed = true;
-                Some(path)
             }
             None => {
                 let path = self.raw_str;
@@ -369,7 +373,6 @@ impl<'a> UrlParser<'a> {
                     .with_path(&Some(UrlComponentValue::from(path)));
                 self.raw_str = "";
                 self.path_parsed = true;
-                Some(path)
             }
         }
     }
@@ -379,34 +382,34 @@ impl<'a> UrlParser<'a> {
     ///     "bob:pw@x.com:80"
     /// after:
     ///     "x.com:80"
-    fn split_and_attach_authority_info(&mut self) -> (Option<&'a str>, Option<&'a str>) {
+    fn split_and_attach_authority_info(&mut self) {
+        if self.authority_parsed {
+            return;
+        }
+
         if !self.path_parsed {
             self.split_and_attach_path();
         };
 
         match self.raw_str.rsplit_once('@') {
             Some((userinfo, host_port)) => {
-                let (user, password) = match userinfo.split_once(':') {
+                match userinfo.split_once(':') {
                     Some((u, p)) => {
                         self.url_components
                             .with_username(&Some(UrlComponentValue::from(u)));
                         self.url_components
                             .with_password(&Some(UrlComponentValue::from(p)));
-                        (Some(u), Some(p))
                     }
                     None => {
                         self.url_components
                             .with_username(&Some(UrlComponentValue::from(userinfo)));
-                        (Some(userinfo), None)
                     }
                 };
                 self.raw_str = host_port;
                 self.authority_parsed = true;
-                (user, password)
             }
             None => {
                 self.authority_parsed = true;
-                (None, None)
             }
         }
     }
@@ -416,15 +419,17 @@ impl<'a> UrlParser<'a> {
     ///     "x.com:80"
     /// after:
     ///     ""
-    fn split_and_attach_host_and_port(
-        &mut self,
-    ) -> Result<(Option<&'a str>, Option<u16>), RqxCoreError> {
+    fn split_and_attach_host_and_port(&mut self) -> Result<(), RqxCoreError> {
+        if self.host_and_port_parsed {
+            return Ok(());
+        }
+
         if !self.authority_parsed {
             self.split_and_attach_authority_info();
         };
 
         if self.raw_str.is_empty() {
-            return Ok((None, None));
+            return Ok(());
         };
 
         let after_ipv6_index = self.raw_str.find(']').map_or(0, |i| i + 1);
@@ -472,15 +477,14 @@ impl<'a> UrlParser<'a> {
                     _ => {}
                 }
                 self.host_and_port_parsed = true;
-                Ok((host, port))
             }
             None => {
                 self.url_components
                     .with_host(&Some(UrlComponentValue::from(self.raw_str)));
                 self.host_and_port_parsed = true;
-                Ok((Some(self.raw_str), None))
             }
         }
+        Ok(())
     }
 }
 
