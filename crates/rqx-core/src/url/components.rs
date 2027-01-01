@@ -1,8 +1,8 @@
 use bytes::Bytes;
 use std::collections::HashMap;
 
+use crate::error::*;
 use crate::query_params::QueryParams;
-use crate::{auth, error::*};
 
 pub enum UrlComponentValue {
     String(String),
@@ -233,7 +233,7 @@ impl<'a> TryFrom<&'a str> for UrlComponents {
         let (user, password) = parser.split_and_attach_authority_info();
         let (host, port) = parser.split_and_attach_host_and_port()?;
 
-        return Ok(parser.consume());
+        return Ok(parser.url_components);
     }
 }
 
@@ -272,10 +272,13 @@ impl<'a> UrlParser<'a> {
     /// after:
     ///     "http://bob:pw@x.com:80/a b?q=1"
     fn split_and_attach_fragment(&mut self) -> Option<&'a str> {
+        if self.fragment_parsed {
+            return None;
+        }
+
         match self.raw_str.split_once('#') {
             Some(s) => {
-                self.url_components
-                    .with_fragment(&Some(UrlComponentValue::from(s.1)));
+                self.url_components.fragment = Some(s.1.to_owned());
                 self.raw_str = s.0;
                 self.fragment_parsed = true;
                 Some(s.1)
@@ -325,9 +328,9 @@ impl<'a> UrlParser<'a> {
         match self.raw_str.split_once(':') {
             // A colon after a slash belongs to the path, not the scheme.
             Some(s) if !s.0.is_empty() && !s.0.contains('/') => {
-                self.raw_str = s.0;
+                self.raw_str = s.1;
                 self.url_components
-                    .with_scheme(&Some(UrlComponentValue::from(s.1)));
+                    .with_scheme(&Some(UrlComponentValue::from(s.0)));
                 self.scheme_parsed = true;
                 Some(s.1)
             }
@@ -361,10 +364,12 @@ impl<'a> UrlParser<'a> {
                 Some(path)
             }
             None => {
+                let path = self.raw_str;
                 self.url_components
-                    .with_path(&Some(UrlComponentValue::from(self.raw_str)));
+                    .with_path(&Some(UrlComponentValue::from(path)));
+                self.raw_str = "";
                 self.path_parsed = true;
-                None
+                Some(path)
             }
         }
     }
@@ -437,8 +442,9 @@ impl<'a> UrlParser<'a> {
                 };
 
                 let port = if !raw_port.is_empty() {
-                    let parsed_port = raw_port.parse::<u16>().map_err(|e| {
-                        RqxCoreError::InvalidArgument(format!(
+                    let trimmed: String = raw_port.chars().filter(char::is_ascii_digit).collect();
+                    let parsed_port = trimmed.parse::<u16>().map_err(|e| {
+                        RqxCoreError::InvalidURL(format!(
                             "Could not parse port into valid u16, {}",
                             e
                         ))
@@ -472,13 +478,9 @@ impl<'a> UrlParser<'a> {
                 self.url_components
                     .with_host(&Some(UrlComponentValue::from(self.raw_str)));
                 self.host_and_port_parsed = true;
-                Ok((None, None))
+                Ok((Some(self.raw_str), None))
             }
         }
-    }
-
-    fn consume(self) -> UrlComponents {
-        self.url_components
     }
 }
 
