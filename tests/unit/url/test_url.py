@@ -124,6 +124,12 @@ def test_space_in_a_relative_url_is_rejected():
         rqx.URL("/a b")
 
 
+@pytest.mark.parametrize("url", ["http://example.com/a?q=100%", "/a?q=100%"])
+def test_bare_percent_in_a_query_is_rejected(url):
+    with pytest.raises(rqx.InvalidURL):
+        rqx.URL(url)
+
+
 @pytest.mark.parametrize(
     ("text", "raw_path"), [("?x=1", b"?x=1"), ("#f", b""), ("", b"")]
 )

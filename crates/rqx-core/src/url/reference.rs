@@ -19,7 +19,10 @@ const QUERY_CHARS: AsciiSet = AsciiSet::EMPTY
     .add(b']')
     .add(b'{')
     .add(b'}')
-    .add(b'|');
+    .add(b'|')
+    .add(b'^')
+    .add(b'`')
+    .add(b'\\');
 
 #[derive(Clone)]
 pub struct UrlRef {
