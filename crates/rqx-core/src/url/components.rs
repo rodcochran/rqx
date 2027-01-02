@@ -44,7 +44,7 @@ pub struct UrlComponents {
     pub username: Option<String>,
     pub password: Option<String>,
     pub host: Option<String>,
-    pub port: Option<Option<u16>>,
+    pub port: Option<u16>,
     pub path: Option<String>,
     pub query: Option<String>,
     pub fragment: Option<String>,
@@ -77,12 +77,8 @@ impl UrlComponents {
         Ok(components)
     }
 
-    // `None` clears the component; `compose` reads an empty string as "not set".
     fn component_field_str(v: &Option<UrlComponentValue>) -> Option<String> {
-        match v {
-            Some(value) => Some(value.to_string()),
-            None => Some(String::new()),
-        }
+        v.as_ref().map(|value| value.to_string())
     }
 
     fn component_field_u16(v: &Option<UrlComponentValue>) -> Result<Option<u16>, RqxCoreError> {
@@ -113,7 +109,7 @@ impl UrlComponents {
     }
 
     fn with_port(&mut self, v: &Option<UrlComponentValue>) -> Result<(), RqxCoreError> {
-        self.port = Some(Self::component_field_u16(v)?);
+        self.port = Self::component_field_u16(v)?;
         Ok(())
     }
 
@@ -369,7 +365,7 @@ impl<'a> UrlParser<'a> {
         }
     }
 
-    /// Part 4 of state machine.
+    /// Part 5 of state machine.
     /// before function
     ///     "bob:pw@x.com:80"
     /// after:
@@ -403,7 +399,7 @@ impl<'a> UrlParser<'a> {
         }
     }
 
-    /// Part 5 of state machine.
+    /// Part 6 of state machine.
     /// before function
     ///     "x.com:80"
     /// after:
@@ -459,7 +455,7 @@ impl<'a> UrlParser<'a> {
                 };
 
                 if let Some(p) = port {
-                    self.url_components.port = Some(Some(p.to_owned()));
+                    self.url_components.port = Some(p.to_owned());
                 }
 
                 self.host_and_port_parsed = true;
@@ -481,3 +477,368 @@ struct EncodeState {
     encode_method: ?
 
 } */
+
+/// DISCLAIMER: AI-generated test suite
+///
+/// This kind of behavior should also be tested via propery tests on the python side.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FULL_URL: &str = "http://bob:pw@x.com:80/a b?q=1#top";
+
+    // Part 1: fragment
+
+    /// before:
+    ///     "http://bob:pw@x.com:80/a b?q=1#top"
+    /// after:
+    ///     "http://bob:pw@x.com:80/a b?q=1"
+    #[test]
+    fn fragment_is_split_off() {
+        let mut parser = UrlParser::new(FULL_URL);
+        parser.split_and_attach_fragment();
+
+        assert_eq!(parser.raw_str, "http://bob:pw@x.com:80/a b?q=1");
+        assert_eq!(parser.url_components.fragment.as_deref(), Some("top"));
+    }
+
+    #[test]
+    fn fragment_keeps_later_hashes_and_question_marks() {
+        let mut parser = UrlParser::new("/a#b?c#d");
+        parser.split_and_attach_fragment();
+
+        assert_eq!(parser.raw_str, "/a");
+        assert_eq!(parser.url_components.fragment.as_deref(), Some("b?c#d"));
+    }
+
+    #[test]
+    fn bare_hash_is_an_empty_fragment() {
+        let mut parser = UrlParser::new("/a#");
+        parser.split_and_attach_fragment();
+
+        assert_eq!(parser.raw_str, "/a");
+        assert_eq!(parser.url_components.fragment.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn missing_fragment_is_none() {
+        let mut parser = UrlParser::new("/a");
+        parser.split_and_attach_fragment();
+
+        assert_eq!(parser.raw_str, "/a");
+        assert_eq!(parser.url_components.fragment, None);
+    }
+
+    // Part 2: query
+
+    /// before:
+    ///     "http://bob:pw@x.com:80/a b?q=1"
+    /// after:
+    ///     "http://bob:pw@x.com:80/a b"
+    #[test]
+    fn query_is_split_off() {
+        let mut parser = UrlParser::new(FULL_URL);
+        parser.split_and_attach_query();
+
+        assert_eq!(parser.raw_str, "http://bob:pw@x.com:80/a b");
+        assert_eq!(parser.url_components.query.as_deref(), Some("q=1"));
+    }
+
+    #[test]
+    fn query_keeps_later_question_marks() {
+        let mut parser = UrlParser::new("/a?b?c");
+        parser.split_and_attach_query();
+
+        assert_eq!(parser.raw_str, "/a");
+        assert_eq!(parser.url_components.query.as_deref(), Some("b?c"));
+    }
+
+    #[test]
+    fn bare_question_mark_is_an_empty_query() {
+        let mut parser = UrlParser::new("/a?");
+        parser.split_and_attach_query();
+
+        assert_eq!(parser.raw_str, "/a");
+        assert_eq!(parser.url_components.query.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn missing_query_is_none() {
+        let mut parser = UrlParser::new("/a");
+        parser.split_and_attach_query();
+
+        assert_eq!(parser.raw_str, "/a");
+        assert_eq!(parser.url_components.query, None);
+    }
+
+    // Part 3: scheme
+
+    /// before:
+    ///     "http://bob:pw@x.com:80/a b"
+    /// after:
+    ///     "//bob:pw@x.com:80/a b"
+    #[test]
+    fn scheme_is_split_off() {
+        let mut parser = UrlParser::new(FULL_URL);
+        parser.split_and_attach_scheme();
+
+        assert_eq!(parser.raw_str, "//bob:pw@x.com:80/a b");
+        assert_eq!(parser.url_components.scheme.as_deref(), Some("http"));
+    }
+
+    #[test]
+    fn scheme_without_slashes_is_split_off() {
+        let mut parser = UrlParser::new("mailto:bob@x.com");
+        parser.split_and_attach_scheme();
+
+        assert_eq!(parser.raw_str, "bob@x.com");
+        assert_eq!(parser.url_components.scheme.as_deref(), Some("mailto"));
+    }
+
+    #[test]
+    fn colon_after_a_slash_is_not_a_scheme() {
+        let mut parser = UrlParser::new("/users:batch");
+        parser.split_and_attach_scheme();
+
+        assert_eq!(parser.raw_str, "/users:batch");
+        assert_eq!(parser.url_components.scheme, None);
+    }
+
+    #[test]
+    fn colon_in_the_query_is_not_a_scheme() {
+        let mut parser = UrlParser::new("users?at=10:30");
+        parser.split_and_attach_scheme();
+
+        assert_eq!(parser.raw_str, "users");
+        assert_eq!(parser.url_components.scheme, None);
+    }
+
+    // Part 4: path
+
+    /// before:
+    ///     "//bob:pw@x.com:80/a b"
+    /// after:
+    ///     "bob:pw@x.com:80"
+    #[test]
+    fn path_is_split_off() {
+        let mut parser = UrlParser::new(FULL_URL);
+        parser.split_and_attach_path();
+
+        assert_eq!(parser.raw_str, "bob:pw@x.com:80");
+        assert_eq!(parser.url_components.path.as_deref(), Some("/a b"));
+    }
+
+    #[test]
+    fn path_is_empty_when_the_url_ends_at_the_host() {
+        let mut parser = UrlParser::new("http://x.com");
+        parser.split_and_attach_path();
+
+        assert_eq!(parser.raw_str, "x.com");
+        assert_eq!(parser.url_components.path.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn path_without_a_host_leaves_nothing_behind() {
+        let mut parser = UrlParser::new("/users");
+        parser.split_and_attach_path();
+
+        assert_eq!(parser.raw_str, "");
+        assert_eq!(parser.url_components.path.as_deref(), Some("/users"));
+    }
+
+    #[test]
+    fn path_keeps_a_full_url_inside_it() {
+        let mut parser = UrlParser::new("/http://other.example/x");
+        parser.split_and_attach_path();
+
+        assert_eq!(parser.raw_str, "");
+        assert_eq!(
+            parser.url_components.path.as_deref(),
+            Some("/http://other.example/x")
+        );
+    }
+
+    // Part 5: username and password
+
+    /// before:
+    ///     "bob:pw@x.com:80"
+    /// after:
+    ///     "x.com:80"
+    #[test]
+    fn username_and_password_are_split_off() {
+        let mut parser = UrlParser::new(FULL_URL);
+        parser.split_and_attach_authority_info();
+
+        assert_eq!(parser.raw_str, "x.com:80");
+        assert_eq!(parser.url_components.username.as_deref(), Some("bob"));
+        assert_eq!(parser.url_components.password.as_deref(), Some("pw"));
+    }
+
+    #[test]
+    fn username_without_a_password_is_split_off() {
+        let mut parser = UrlParser::new("http://bob@x.com");
+        parser.split_and_attach_authority_info();
+
+        assert_eq!(parser.raw_str, "x.com");
+        assert_eq!(parser.url_components.username.as_deref(), Some("bob"));
+        assert_eq!(parser.url_components.password, None);
+    }
+
+    #[test]
+    fn password_keeps_at_signs_and_colons() {
+        let mut parser = UrlParser::new("http://bob:p@s:s@x.com");
+        parser.split_and_attach_authority_info();
+
+        assert_eq!(parser.raw_str, "x.com");
+        assert_eq!(parser.url_components.username.as_deref(), Some("bob"));
+        assert_eq!(parser.url_components.password.as_deref(), Some("p@s:s"));
+    }
+
+    #[test]
+    fn at_sign_in_the_path_is_not_a_username() {
+        let mut parser = UrlParser::new("http://x.com/@bob");
+        parser.split_and_attach_authority_info();
+
+        assert_eq!(parser.raw_str, "x.com");
+        assert_eq!(parser.url_components.username, None);
+        assert_eq!(parser.url_components.password, None);
+    }
+
+    // Part 6: host and port
+
+    /// before:
+    ///     "x.com:80"
+    /// after:
+    ///     host "x.com", port 80
+    #[test]
+    fn host_and_port_are_split() {
+        let mut parser = UrlParser::new(FULL_URL);
+        parser.split_and_attach_host_and_port().unwrap();
+
+        assert_eq!(parser.url_components.host.as_deref(), Some("x.com"));
+        assert_eq!(parser.url_components.port, Some(80));
+    }
+
+    #[test]
+    fn host_without_a_port_is_attached() {
+        let mut parser = UrlParser::new("http://x.com/a");
+        parser.split_and_attach_host_and_port().unwrap();
+
+        assert_eq!(parser.url_components.host.as_deref(), Some("x.com"));
+        assert_eq!(parser.url_components.port, None);
+    }
+
+    #[test]
+    fn empty_port_is_none() {
+        let mut parser = UrlParser::new("http://x.com:/a");
+        parser.split_and_attach_host_and_port().unwrap();
+
+        assert_eq!(parser.url_components.host.as_deref(), Some("x.com"));
+        assert_eq!(parser.url_components.port, None);
+    }
+
+    #[test]
+    fn ipv6_host_with_a_port_is_split() {
+        let mut parser = UrlParser::new("http://[::1]:8000/a");
+        parser.split_and_attach_host_and_port().unwrap();
+
+        assert_eq!(parser.url_components.host.as_deref(), Some("[::1]"));
+        assert_eq!(parser.url_components.port, Some(8000));
+    }
+
+    #[test]
+    fn ipv6_host_without_a_port_is_attached() {
+        let mut parser = UrlParser::new("http://[::1]/a");
+        parser.split_and_attach_host_and_port().unwrap();
+
+        assert_eq!(parser.url_components.host.as_deref(), Some("[::1]"));
+        assert_eq!(parser.url_components.port, None);
+    }
+
+    #[test]
+    fn path_is_not_read_as_a_host() {
+        let mut parser = UrlParser::new("/users");
+        parser.split_and_attach_host_and_port().unwrap();
+
+        assert_eq!(parser.url_components.host, None);
+        assert_eq!(parser.url_components.port, None);
+    }
+
+    #[test]
+    fn invalid_ports_are_rejected() {
+        for url in [
+            "http://x.com:abc/",
+            "http://x.com:80abc/",
+            "http://x.com:+80/",
+            "http://x.com:65536/",
+        ] {
+            let mut parser = UrlParser::new(url);
+            let result = parser.split_and_attach_host_and_port();
+
+            assert!(matches!(result, Err(RqxCoreError::InvalidURL(_))), "{url}");
+        }
+    }
+
+    // Repeating a step
+
+    #[test]
+    fn repeating_every_step_changes_nothing() {
+        let mut parser = UrlParser::new(FULL_URL);
+        for _ in 0..2 {
+            parser.split_and_attach_fragment();
+            parser.split_and_attach_query();
+            parser.split_and_attach_scheme();
+            parser.split_and_attach_path();
+            parser.split_and_attach_authority_info();
+            parser.split_and_attach_host_and_port().unwrap();
+        }
+
+        assert_eq!(parser.url_components.scheme.as_deref(), Some("http"));
+        assert_eq!(parser.url_components.username.as_deref(), Some("bob"));
+        assert_eq!(parser.url_components.password.as_deref(), Some("pw"));
+        assert_eq!(parser.url_components.host.as_deref(), Some("x.com"));
+        assert_eq!(parser.url_components.port, Some(80));
+        assert_eq!(parser.url_components.path.as_deref(), Some("/a b"));
+        assert_eq!(parser.url_components.query.as_deref(), Some("q=1"));
+        assert_eq!(parser.url_components.fragment.as_deref(), Some("top"));
+    }
+
+    // All steps together
+
+    #[test]
+    fn full_url_fills_every_component() {
+        let components = UrlComponents::try_from(FULL_URL).unwrap();
+
+        assert_eq!(components.scheme.as_deref(), Some("http"));
+        assert_eq!(components.username.as_deref(), Some("bob"));
+        assert_eq!(components.password.as_deref(), Some("pw"));
+        assert_eq!(components.host.as_deref(), Some("x.com"));
+        assert_eq!(components.port, Some(80));
+        assert_eq!(components.path.as_deref(), Some("/a b"));
+        assert_eq!(components.query.as_deref(), Some("q=1"));
+        assert_eq!(components.fragment.as_deref(), Some("top"));
+    }
+
+    #[test]
+    fn empty_string_has_only_an_empty_path() {
+        let components = UrlComponents::try_from("").unwrap();
+
+        assert_eq!(components.scheme, None);
+        assert_eq!(components.username, None);
+        assert_eq!(components.password, None);
+        assert_eq!(components.host, None);
+        assert_eq!(components.port, None);
+        assert_eq!(components.path.as_deref(), Some(""));
+        assert_eq!(components.query, None);
+        assert_eq!(components.fragment, None);
+    }
+
+    #[test]
+    fn characters_are_kept_as_written() {
+        let components = UrlComponents::try_from("/a b|c%20?q=x|y[]#é 1").unwrap();
+
+        assert_eq!(components.path.as_deref(), Some("/a b|c%20"));
+        assert_eq!(components.query.as_deref(), Some("q=x|y[]"));
+        assert_eq!(components.fragment.as_deref(), Some("é 1"));
+    }
+}

@@ -305,7 +305,7 @@ impl UrlRef {
             builder.host(&h);
         };
 
-        let port_value = port.flatten().map(|p| p.to_string());
+        let port_value = port.map(|p| p.to_string());
         if port.is_some() {
             match &port_value {
                 Some(p) => {
@@ -400,7 +400,7 @@ impl TryFrom<UrlComponents> for UrlRef {
         if let Some(h) = &host {
             builder.host(h);
         }
-        if let Some(p) = port.flatten() {
+        if let Some(p) = port {
             builder.port(p);
         }
         if let Some(p) = &path {
