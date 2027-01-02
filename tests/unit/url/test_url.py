@@ -31,6 +31,12 @@ def test_missing_components_are_empty_strings():
     assert url.query == b""
 
 
+def test_username_without_a_password():
+    url = rqx.URL("http://bob@example.com/a")
+    assert url.username == "bob"
+    assert url.password == ""
+
+
 def test_query_is_bytes():
     assert rqx.URL(FULL).query == b"x=1&y=2"
 
@@ -103,10 +109,35 @@ def test_scheme_is_lowercased_but_path_case_is_kept():
     assert url.path == "/A"
 
 
-def test_host_is_the_unicode_form_but_the_wire_form_is_punycode():
+def test_unicode_host_is_punycode():
     url = rqx.URL("http://ünicode.com/a")
-    assert url.host == "ünicode.com"
+    assert url.host == "xn--nicode-2ya.com"
     assert str(url) == "http://xn--nicode-2ya.com/a"
+
+
+def test_unicode_host_in_a_relative_url_is_percent_encoded():
+    assert str(rqx.URL("//münich.example/x")) == "//m%C3%BCnich.example/x"
+
+
+def test_space_in_a_relative_url_is_rejected():
+    with pytest.raises(rqx.InvalidURL):
+        rqx.URL("/a b")
+
+
+@pytest.mark.parametrize("url", ["http://example.com/a?q=100%", "/a?q=100%"])
+def test_bare_percent_in_a_query_is_rejected(url):
+    with pytest.raises(rqx.InvalidURL):
+        rqx.URL(url)
+
+
+@pytest.mark.parametrize(
+    ("text", "raw_path"), [("?x=1", b"?x=1"), ("#f", b""), ("", b"")]
+)
+def test_relative_url_without_a_path_has_an_empty_path(text, raw_path):
+    url = rqx.URL(text)
+    assert str(url) == text
+    assert url.path == ""
+    assert url.raw_path == raw_path
 
 
 def test_ipv6_host_drops_the_delimiting_brackets():
@@ -138,6 +169,40 @@ def test_copy_with_none_drops_userinfo():
     assert rqx.URL("http://u:p@example.com/a").copy_with(
         username=None, password=None
     ) == rqx.URL("http://example.com/a")
+
+
+def test_copy_with_username_keeps_the_password():
+    url = rqx.URL("http://u:p@example.com/a").copy_with(username="bob")
+    assert str(url) == "http://bob:p@example.com/a"
+
+
+def test_copy_with_password_keeps_the_username():
+    url = rqx.URL("http://u:p@example.com/a").copy_with(password="new")
+    assert str(url) == "http://u:new@example.com/a"
+
+
+@pytest.mark.parametrize(
+    ("component", "expected"),
+    [
+        ("query", "http://example.com/a#f"),
+        ("fragment", "http://example.com/a?x=1"),
+    ],
+)
+def test_copy_with_none_drops_the_delimiter_too(component, expected):
+    url = rqx.URL("http://example.com/a?x=1#f").copy_with(**{component: None})
+    assert str(url) == expected
+
+
+@pytest.mark.parametrize(
+    ("component", "value", "expected"),
+    [
+        ("host", "münich.example", "http://xn--mnich-kva.example/a"),
+        ("path", "/café", "http://example.com/caf%C3%A9"),
+    ],
+)
+def test_copy_with_encodes_unicode(component, value, expected):
+    url = rqx.URL("http://example.com/a").copy_with(**{component: value})
+    assert str(url) == expected
 
 
 def test_copy_with_query_takes_bytes():
@@ -175,6 +240,11 @@ def test_copy_remove_param_drops_the_key():
     )
 
 
+def test_copy_remove_param_of_the_last_key_drops_the_question_mark():
+    url = rqx.URL("http://example.com/a?x=1").copy_remove_param("x")
+    assert str(url) == "http://example.com/a"
+
+
 def test_copy_merge_params_appends_new_keys():
     assert rqx.URL("http://example.com/a?x=1").copy_merge_params({"z": "3"}) == (
         "http://example.com/a?x=1&z=3"
@@ -185,6 +255,11 @@ def test_copy_merge_params_overwrites_a_shared_key():
     assert rqx.URL("http://example.com/a?x=1").copy_merge_params({"x": "9"}) == (
         "http://example.com/a?x=9"
     )
+
+
+def test_copy_merge_params_with_none_keeps_the_query_as_written():
+    url = rqx.URL("http://example.com/a?flag").copy_merge_params(None)
+    assert str(url) == "http://example.com/a?flag"
 
 
 def test_copy_leaves_the_original_alone():
@@ -207,6 +282,12 @@ def test_join_with_an_absolute_url_replaces_everything():
     assert rqx.URL("https://example.com/a").join("https://other.com/z") == (
         "https://other.com/z"
     )
+
+
+def test_join_normalizes_a_new_host():
+    url = rqx.URL("http://example.com/a").join("//Other.COM:80/z")
+    assert str(url) == "http://other.com/z"
+    assert url.port is None
 
 
 def test_join_accepts_a_url():

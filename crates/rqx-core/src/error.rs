@@ -142,3 +142,9 @@ impl From<MaxSizeReached> for RqxCoreError {
         RqxCoreError::InvalidArgument(format!("too many headers: {value}"))
     }
 }
+
+impl From<iri_string::validate::Error> for RqxCoreError {
+    fn from(value: iri_string::validate::Error) -> Self {
+        RqxCoreError::InvalidURL(format!("Error validitaing url, {}", value))
+    }
+}

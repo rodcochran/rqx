@@ -17,8 +17,7 @@ use crate::retry::{FailureKind, Retry, RetryCounts};
 use crate::streaming::context::Unsent;
 use crate::timeout::Timeout;
 use crate::transport::Transport;
-use crate::url::base_url::BaseUrl;
-use crate::url::reference::UrlReference;
+use crate::url::reference::{BaseUrl, UrlRef};
 
 const DEFAULT_TIMEOUT: f64 = 15.0;
 
@@ -197,13 +196,11 @@ impl Client {
         Ok(executable_request)
     }
 
-    fn merge_url(&self, url: UrlReference) -> Result<Url, RqxCoreError> {
-        match (url, &self.config.base_url) {
-            (UrlReference::Absolute(absolute), _) if absolute.has_authority() => Ok(absolute),
-            (url, Some(base)) => base.join(&url),
-            (_, None) => Err(RqxCoreError::UnsupportedProtocol(
-                "Request URL is missing an 'http://' or 'https://' protocol.".to_string(),
-            )),
+    fn merge_url(&self, url: UrlRef) -> Result<Url, RqxCoreError> {
+        if let Some(base) = &self.config.base_url {
+            base.merge(&url)
+        } else {
+            url.to_url()
         }
     }
 
@@ -437,6 +434,7 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
+
     use crate::transport::TransportConfig;
 
     use super::*;
@@ -451,7 +449,7 @@ mod tests {
         );
         let request = Request::new(
             "GET",
-            UrlReference::parse("http://example.test/").unwrap(),
+            UrlRef::new("http://example.test/").unwrap(),
             None,
             None,
             crate::request_components::RequestBody::Empty,

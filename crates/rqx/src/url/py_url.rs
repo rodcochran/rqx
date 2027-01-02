@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -8,8 +7,8 @@ use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyString};
 
-use rqx_core::url::base_url::BaseUrl;
-use rqx_core::url::{components::UrlComponentValue, reference::UrlReference};
+use rqx_core::url::components::UrlComponents;
+use rqx_core::url::{components::UrlComponentValue, reference::UrlRef};
 
 use crate::exceptions::PyRqxError;
 use crate::query_params::{PyQueryParams, PyScalarValue, RequestQueryParams};
@@ -57,16 +56,17 @@ impl UrlKwargs {
 
 #[pyclass(name = "URL", module = "rqx", frozen, skip_from_py_object)]
 pub struct PyURL {
-    pub(crate) inner: UrlReference,
+    pub(crate) inner: UrlRef,
 }
 
 impl PyURL {
-    pub fn new(url: UrlReference) -> Self {
+    pub fn new(url: UrlRef) -> Self {
         Self { inner: url }
     }
 
-    pub(crate) fn from_base_url(base_url: &BaseUrl) -> Self {
-        Self::new(UrlReference::from_url(base_url.get_inner()))
+    fn from_kwargs(kwargs: Option<&Bound<'_, PyDict>>) -> Result<Self, PyRqxError> {
+        let components = UrlComponents::from_hash_map(UrlKwargs::extract(kwargs)?.inner)?;
+        Ok(Self::new(UrlRef::try_from(components)?))
     }
 }
 
@@ -75,16 +75,16 @@ impl PyURL {
     #[new]
     #[pyo3(signature = (url=None, **kwargs))]
     fn py_new(url: Option<PyURL>, kwargs: Option<&Bound<'_, PyDict>>) -> Result<Self, PyRqxError> {
-        let base = match url {
-            Some(url) => url,
-            None => Self::new(UrlReference::parse("")?),
-        };
-        base.copy_with(kwargs)
+        match (url, kwargs) {
+            (Some(url), None) => Ok(url),
+            (Some(url), Some(_)) => url.copy_with(kwargs),
+            (None, _) => Self::from_kwargs(kwargs),
+        }
     }
 
     #[getter]
     fn scheme(&self) -> &str {
-        self.inner.scheme()
+        self.inner.scheme().unwrap_or_default()
     }
 
     #[getter]
@@ -98,8 +98,10 @@ impl PyURL {
     }
 
     #[getter]
-    fn host(&self) -> Cow<'_, str> {
-        self.inner.host()
+    fn host(&self) -> &str {
+        // We use host_without_brackets for IPv6 URls that have brackets like
+        // this: "http://[::1]:8080/x"
+        self.inner.host_without_brackets()
     }
 
     #[getter]
@@ -108,13 +110,13 @@ impl PyURL {
     }
 
     #[getter]
-    fn path(&self) -> Cow<'_, str> {
+    fn path(&self) -> String {
         self.inner.path()
     }
 
     #[getter]
     fn query<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
-        PyBytes::new(py, self.inner.query().as_bytes())
+        PyBytes::new(py, self.inner.query().unwrap_or_default().as_bytes())
     }
 
     #[getter]
@@ -129,24 +131,24 @@ impl PyURL {
 
     #[getter]
     fn fragment(&self) -> &str {
-        self.inner.fragment()
+        self.inner.fragment().unwrap_or_default()
     }
 
     #[getter]
     fn is_absolute_url(&self) -> bool {
-        self.inner.is_absolute()
+        self.inner.is_absolute_url()
     }
 
     #[getter]
     fn is_relative_url(&self) -> bool {
-        !self.inner.is_absolute()
+        !self.inner.is_absolute_url()
     }
 
     #[pyo3(signature = (**kwargs))]
     fn copy_with(&self, kwargs: Option<&Bound<'_, PyDict>>) -> Result<Self, PyRqxError> {
-        Ok(Self::new(
-            self.inner.copy_with(UrlKwargs::extract(kwargs)?.inner)?,
-        ))
+        let url_kwargs = UrlKwargs::extract(kwargs)?;
+        let url_components = UrlComponents::from_hash_map(url_kwargs.inner)?;
+        Ok(Self::new(self.inner.copy_with(url_components)?))
     }
 
     #[pyo3(signature = (key, value=None))]
@@ -177,12 +179,8 @@ impl PyURL {
 
     /// A `str` joins as written: parsing it first would resolve its dot
     /// segments against nothing and lose them.
-    fn join(&self, url: &Bound<'_, PyAny>) -> Result<Self, PyRqxError> {
-        let other = match url.cast::<PyString>() {
-            Ok(text) => text.to_cow()?.into_owned(),
-            Err(_) => url.extract::<Self>()?.inner.to_string(),
-        };
-        Ok(Self::new(self.inner.join(&other)?))
+    fn join(&self, url: PyURL) -> Result<Self, PyRqxError> {
+        Ok(Self::new(self.inner.join(&url.inner)?))
     }
 
     fn __str__(&self) -> String {
@@ -216,7 +214,7 @@ impl<'py> FromPyObject<'_, 'py> for PyURL {
             return Ok(Self::new(url.get().inner.clone()));
         }
         match obj.cast::<PyString>() {
-            Ok(s) => Ok(Self::new(UrlReference::parse(&s.to_cow()?)?)),
+            Ok(s) => Ok(Self::new(UrlRef::new(&s.to_cow()?)?)),
             Err(_) => Err(PyTypeError::new_err(format!(
                 "Invalid type for url. Expected str or rqx.URL, got {}",
                 obj.get_type().name()?

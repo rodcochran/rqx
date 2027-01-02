@@ -2,13 +2,13 @@
 # Runs on the bench client. Builds two refs into their own venvs, then alternates
 # b1 samples between them so box drift and position can't masquerade as a code delta.
 #
-# Usage: ab-client.sh <SERVER_PRIVATE_IP> <RUN_ID> <SHA_A> <SHA_B> <PAIRS> "<CONCURRENCIES>"
+# Usage: ab-client.sh <SERVER_PRIVATE_IP> <RUN_ID> <SHA_A> <SHA_B> <PAIRS> "<CONCURRENCIES>" [--base-url]
 # Output: ~/results/<RUN_ID>/ab.log with one line per sample:
 #   AB  build=<a|b> c=<n> pair=<n> pos=<1|2> <b1 json>
 #   CTL client=<httpr|aiohttp> c=<n> at=<start|mid|end> <b1 json>
 set -euo pipefail
 
-SERVER_IP="$1"; RUN_ID="$2"; SHA_A="$3"; SHA_B="$4"; PAIRS="$5"; CONCURRENCIES="$6"
+SERVER_IP="$1"; RUN_ID="$2"; SHA_A="$3"; SHA_B="$4"; PAIRS="$5"; CONCURRENCIES="$6"; B1_FLAGS="${7:-}"
 WARMUP=2
 MEASURE=8
 AB="$HOME/ab"
@@ -73,6 +73,7 @@ curl -sf -o /dev/null "http://${SERVER_IP}:8080/json" || { say "FATAL: can't rea
     echo "pairs=$PAIRS"
     echo "concurrencies=$CONCURRENCIES"
     echo "warmup=$WARMUP measure=$MEASURE"
+    echo "b1_flags=$B1_FLAGS"
     echo "rustc=$(rustc --version)"
     echo "python=$("$AB/venv-a/bin/python" --version)"
     echo "venv_a=$("$AB/venv-a/bin/python" -m pip list 2>/dev/null | grep -i rqx || "$AB/venv-a/bin/python" -c 'import rqx; print("rqx", rqx.__version__)')"
@@ -84,7 +85,7 @@ curl -sf -o /dev/null "http://${SERVER_IP}:8080/json" || { say "FATAL: can't rea
 sample() {
     local build="$1" c="$2" pair="$3" pos="$4"
     local json
-    json="$("$AB/venv-$build/bin/python" -u b1_rqx.py --c "$c" --warmup $WARMUP --measure $MEASURE --run "$pair" 2>/dev/null)" \
+    json="$("$AB/venv-$build/bin/python" -u b1_rqx.py --c "$c" --warmup $WARMUP --measure $MEASURE --run "$pair" $B1_FLAGS 2>/dev/null)" \
         || json='{"skipped":"crashed"}'
     echo "AB  build=$build c=$c pair=$pair pos=$pos $json" | tee -a "$LOG"
     sleep 3

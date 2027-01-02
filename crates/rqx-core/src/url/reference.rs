@@ -1,261 +1,229 @@
-//! `rqx.URL`: absolute URLs and relative references, httpx's semantics
-//! (https://github.com/rodcochran/rqx/issues/59).
-
-use std::borrow::Cow;
-use std::collections::HashMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-use iri_string::components::AuthorityComponents;
-use iri_string::percent_encode::PercentEncoded;
-use iri_string::spec::UriSpec;
-use iri_string::types::{UriReferenceStr, UriRelativeStr, UriRelativeString};
-use percent_encoding::percent_decode_str;
-use url::{ParseError, Url};
+use iri_string::{
+    build::Builder,
+    format::ToDedicatedString,
+    types::{IriReferenceStr, UriAbsoluteStr, UriReferenceStr, UriReferenceString},
+};
+use percent_encoding::{AsciiSet, percent_decode_str, utf8_percent_encode};
+use url::Url;
 
 use crate::error::*;
-use crate::query_params::{QueryParams, ScalarValue, ToQueryParam};
-use crate::url::components::{UrlComponentValue, UrlComponents};
+use crate::query_params::{QueryParams, ScalarValue};
+use crate::url::components::UrlComponents;
 
-/// `url::Url` gives WHATWG normalization — default ports dropped, hosts
-/// lowercased and punycoded, paths percent-encoded — but can't hold a URL
-/// without a host. `iri-string` holds a relative reference exactly as
-/// written. Each half does what it's good at.
+/// Characters that show up in QueryParams
+const QUERY_CHARS: AsciiSet = AsciiSet::EMPTY
+    .add(b'[')
+    .add(b']')
+    .add(b'{')
+    .add(b'}')
+    .add(b'|')
+    .add(b'^')
+    .add(b'`')
+    .add(b'\\');
+
 #[derive(Clone)]
-pub enum UrlReference {
-    Absolute(Url),
-    Relative(UriRelativeString),
+pub struct UrlRef {
+    inner: UriReferenceString,
+    cached_url: Option<Url>,
 }
 
-impl UrlReference {
-    pub fn parse(input: &str) -> Result<Self, RqxCoreError> {
-        match Url::parse(input) {
-            Ok(url) => Ok(Self::Absolute(url)),
-            Err(ParseError::RelativeUrlWithoutBase) => Self::parse_relative(input),
-            Err(e) => Err(Self::invalid(input, &e)),
+impl UrlRef {
+    pub fn new(s: &str) -> Result<Self, RqxCoreError> {
+        let str_with_encoded_query = match s.split_once('?') {
+            Some((before, query)) => {
+                format!("{before}?{}", utf8_percent_encode(query, &QUERY_CHARS))
+            }
+            None => s.to_owned(),
+        };
+
+        match Url::parse(&str_with_encoded_query) {
+            Ok(url) => Ok(Self {
+                inner: UriReferenceStr::new(url.as_str())?.to_owned(),
+                cached_url: Some(url),
+            }),
+            Err(url::ParseError::RelativeUrlWithoutBase) => Ok(Self {
+                inner: IriReferenceStr::new(&str_with_encoded_query)?
+                    .encode_to_uri()
+                    .to_dedicated_string(),
+                cached_url: None,
+            }),
+            Err(e) => Err(RqxCoreError::InvalidURL(e.to_string())),
         }
     }
 
-    pub fn from_url(url: Url) -> Self {
-        Self::Absolute(url)
+    /// Method for taking the current url and converting to a reqwest-compatible URL
+    pub fn to_url(&self) -> Result<Url, RqxCoreError> {
+        if let Some(u) = &self.cached_url {
+            if u.has_authority() {
+                return Ok(u.clone());
+            }
+        }
+
+        match Url::parse(self.as_str()) {
+            Ok(url) if url.has_authority() => Ok(url),
+            Ok(_) | Err(url::ParseError::RelativeUrlWithoutBase) => {
+                Err(RqxCoreError::UnsupportedProtocol(
+                    "Request URL is missing an 'http://' or 'https://' protocol.".to_string(),
+                ))
+            }
+            Err(e) => Err(RqxCoreError::InvalidURL(e.to_string())),
+        }
     }
 
-    fn parse_relative(input: &str) -> Result<Self, RqxCoreError> {
-        if let Ok(reference) = UriRelativeStr::new(input) {
-            return Ok(Self::Relative(reference.to_owned()));
-        }
-        // A character RFC 3986 won't take raw — a space, say — is encoded
-        // rather than rejected, which is what httpx does with it.
-        let encoded = Self::encode_relative(input);
-        match UriRelativeStr::new(&encoded) {
-            Ok(reference) => Ok(Self::Relative(reference.to_owned())),
-            Err(e) => Err(Self::invalid(input, &e)),
-        }
-    }
-
-    /// An authority is IDNA, not percent-encoding, so a network-path
-    /// reference borrows `url::Url`'s authority parser — userinfo, IPv6 and
-    /// all — by parsing under a borrowed scheme.
+    /// Method for joining 2 UrlRefs.
     ///
-    /// A scheme drops its own default port, and a reference with no scheme has
-    /// no default to drop, so it is parsed under two schemes with different
-    /// defaults and the one that kept the port wins.
-    fn encode_relative(input: &str) -> String {
-        let Some(rest) = input.strip_prefix("//") else {
-            return Self::encode_path(input);
-        };
-        let (Ok(ftp), Ok(ws)) = (
-            Url::parse(&format!("ftp:{input}")),
-            Url::parse(&format!("ws:{input}")),
-        ) else {
-            return Self::encode_path(input);
-        };
-        let parsed = match (ftp.port(), ws.port()) {
-            (None, Some(_)) => ws,
-            _ => ftp,
-        };
+    /// Strategy:
+    /// 1. self and other are both absolute: use other outright
+    /// 2. self is absolute and other is relative: resolve other against self.
+    /// 3. other is aboslute: return other
+    /// 4. self and other are both relative:
+    ///    - resolve self against a dummy absolute uri (intermediate)
+    ///    - resolve other against the intermediate
+    ///
+    /// TODO: determine how we can avoid cloning?
+    /// Is it fine to have this function consume both self and other?
+    pub fn join(&self, other: &Self) -> Result<Self, RqxCoreError> {
+        if other.as_str().is_empty() {
+            return Ok(self.clone());
+        }
 
-        let encoded = parsed
-            .as_str()
-            .trim_start_matches(parsed.scheme())
-            .trim_start_matches(':');
-        // `Url` always has a path; the reference it came from need not.
-        match rest.contains(['/', '?', '#']) {
-            true => encoded.to_owned(),
-            false => encoded.trim_end_matches('/').to_owned(),
+        let self_as_iri = self.inner.as_slice().to_iri();
+        let other_as_iri = other.inner.as_slice().to_iri();
+        match (&self_as_iri, &other_as_iri) {
+            // When other url reference is absolute, we simply return the second ("other").
+            (_, Ok(_)) => Ok(other.clone()),
+            // Common case, where we have the base as absolute and the other as relative,
+            // simply resolve to "join" them.
+            (Ok(self_abs), Err(other_rel)) => {
+                let joined = other_rel
+                    .resolve_against(self_abs.to_absolute())
+                    .to_string();
+                Self::new(&joined)
+            }
+            (Err(self_rel), Err(other_rel)) => {
+                let dummy = UriAbsoluteStr::new("dummy:/")?;
+
+                // Resolve self against the dummy.
+                let self_resolved_uri = self_rel.resolve_against(dummy).to_dedicated_string();
+                let base = self_resolved_uri.to_absolute();
+
+                // Resolve other against that.
+                let other_resolved = other_rel.resolve_against(base);
+                let joined_uri_string = other_resolved.to_string();
+
+                // Strip the dummy, including its slash if neither input was rooted.
+                let self_resolves_from_root = self.as_str().starts_with('/');
+                let other_resolves_from_root = other.as_str().starts_with('/');
+                let resolves_from_root = self_resolves_from_root || other_resolves_from_root;
+                let dummy_prefix = if resolves_from_root {
+                    "dummy:"
+                } else {
+                    "dummy:/"
+                };
+                let new_relative_str =
+                    joined_uri_string
+                        .strip_prefix(dummy_prefix)
+                        .ok_or_else(|| {
+                            RqxCoreError::InvalidURL(format!(
+                                "Could not strip dummy base from {}",
+                                joined_uri_string
+                            ))
+                        })?;
+                Self::new(new_relative_str)
+            }
         }
     }
 
-    fn encode_path(input: &str) -> String {
-        let (head, fragment) = match input.split_once('#') {
-            Some((head, fragment)) => (head, Some(fragment)),
-            None => (input, None),
-        };
-        let (path, query) = match head.split_once('?') {
-            Some((path, query)) => (path, Some(query)),
-            None => (head, None),
-        };
-
-        let mut encoded = PercentEncoded::<_, UriSpec>::from_path(path).to_string();
-        if let Some(query) = query {
-            encoded.push('?');
-            encoded.push_str(&PercentEncoded::<_, UriSpec>::from_query(query).to_string());
-        }
-        if let Some(fragment) = fragment {
-            encoded.push('#');
-            encoded.push_str(&PercentEncoded::<_, UriSpec>::from_fragment(fragment).to_string());
-        }
-        encoded
+    pub fn is_absolute_url(&self) -> bool {
+        self.inner.as_slice().to_iri().is_ok()
     }
 
-    fn invalid(input: &str, error: &dyn fmt::Display) -> RqxCoreError {
-        RqxCoreError::InvalidURL(format!("invalid URL {input:?}: {error}"))
+    pub fn scheme(&self) -> Option<&str> {
+        self.inner.scheme_str()
     }
 
-    /// httpx's rule: a scheme and a host, or it's a reference to somewhere else.
-    pub fn is_absolute(&self) -> bool {
-        matches!(self, Self::Absolute(url) if url.host().is_some())
+    fn as_str(&self) -> &str {
+        self.inner.as_str()
     }
 
-    fn authority(&self) -> Option<AuthorityComponents<'_>> {
-        match self {
-            Self::Absolute(_) => None,
-            Self::Relative(reference) => reference.authority_components(),
-        }
-    }
-
-    pub fn scheme(&self) -> &str {
-        match self {
-            Self::Absolute(url) => url.scheme(),
-            Self::Relative(_) => "",
-        }
-    }
-
-    /// Percent-encoded, as it appears in the URL: `copy_with` round-trips it
-    /// and `__repr__` masks it.
     pub fn username(&self) -> &str {
-        match self {
-            Self::Absolute(url) => url.username(),
-            Self::Relative(_) => self.userinfo().0,
+        match self.userinfo() {
+            Some(ui) => ui.split_once(':').map(|t| t.0).unwrap_or(ui),
+            None => "",
         }
     }
 
     pub fn password(&self) -> &str {
-        match self {
-            Self::Absolute(url) => url.password().unwrap_or_default(),
-            Self::Relative(_) => self.userinfo().1,
+        match self.userinfo() {
+            Some(ui) => ui.split_once(':').map(|t| t.1).unwrap_or_default(),
+            None => "",
         }
     }
 
-    fn userinfo(&self) -> (&str, &str) {
-        let Some(userinfo) = self.authority().and_then(|authority| authority.userinfo()) else {
-            return ("", "");
-        };
-        userinfo.split_once(':').unwrap_or((userinfo, ""))
-    }
-
-    /// The unicode form: `str(url)` carries punycode, `url.host` doesn't.
-    /// An IPv6 literal loses the brackets that delimit it in the URL.
-    pub fn host(&self) -> Cow<'_, str> {
-        let host = self.encoded_host();
-        if let Some(literal) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
-            return Cow::Borrowed(literal);
-        }
-        if host.is_empty() {
-            return Cow::Borrowed("");
-        }
-        match idna::domain_to_unicode(host) {
-            (unicode, Ok(())) => Cow::Owned(unicode),
-            (_, Err(_)) => Cow::Borrowed(host),
+    fn userinfo(&self) -> Option<&str> {
+        match self.inner.authority_components() {
+            Some(ac) => ac.userinfo(),
+            None => None,
         }
     }
 
-    fn encoded_host(&self) -> &str {
-        match self {
-            Self::Absolute(url) => url.host_str().unwrap_or_default(),
-            Self::Relative(_) => self.authority().map_or("", |authority| authority.host()),
+    pub fn host(&self) -> &str {
+        match self.inner.authority_components() {
+            Some(ac) => ac.host(),
+            None => "",
         }
     }
 
-    /// Normalized: a default port for the scheme reads as no port at all.
+    pub fn host_without_brackets(&self) -> &str {
+        self.host().trim_matches(['[', ']'])
+    }
+
     pub fn port(&self) -> Option<u16> {
-        match self {
-            Self::Absolute(url) => url.port(),
-            Self::Relative(_) => self
-                .authority()
-                .and_then(|authority| authority.port())
-                .and_then(|port| port.parse().ok()),
+        match self.inner.authority_components() {
+            Some(ac) => ac.port().and_then(|p| p.parse().ok()),
+            None => None,
         }
     }
 
-    /// As written, still percent-encoded. Empty for a reference that is all
-    /// query or fragment, where `path` and `raw_path` report `/` instead.
-    pub fn encoded_path(&self) -> &str {
-        match self {
-            Self::Absolute(url) => url.path(),
-            Self::Relative(reference) => reference.path_str(),
-        }
-    }
-
-    fn encoded_path_or_root(&self) -> &str {
-        match self.encoded_path() {
-            "" => "/",
-            path => path,
-        }
-    }
-
-    pub fn path(&self) -> Cow<'_, str> {
-        percent_decode_str(self.encoded_path_or_root()).decode_utf8_lossy()
-    }
-
-    /// What goes on the request line: path plus query, no authority.
     pub fn raw_path(&self) -> String {
-        let mut raw = self.encoded_path_or_root().to_owned();
-        let query = self.query();
-        if !query.is_empty() {
-            raw.push('?');
-            raw.push_str(query);
+        let mut raw = self.inner.path_str().to_owned();
+        if let Some(q) = self.query() {
+            if !q.is_empty() {
+                raw.push('?');
+                raw.push_str(q);
+            }
         }
         raw
     }
 
-    pub fn query(&self) -> &str {
-        match self {
-            Self::Absolute(url) => url.query().unwrap_or_default(),
-            Self::Relative(reference) => reference.query_str().unwrap_or_default(),
-        }
+    pub fn path(&self) -> String {
+        let path_str = self.inner.path_str();
+        let decoded = percent_decode_str(path_str)
+            .decode_utf8_lossy()
+            .into_owned();
+        decoded
+    }
+
+    pub fn query(&self) -> Option<&str> {
+        self.inner.query_str()
     }
 
     pub fn params(&self) -> QueryParams {
-        QueryParams::from_query_str(self.query())
+        QueryParams::from_query_str(self.query().unwrap_or_default())
     }
 
-    pub fn fragment(&self) -> &str {
-        match self {
-            Self::Absolute(url) => url.fragment().unwrap_or_default(),
-            Self::Relative(reference) => reference.fragment_str().unwrap_or_default(),
-        }
+    pub fn fragment(&self) -> Option<&str> {
+        self.inner.fragment_str()
     }
 
-    pub fn with_params(&self, params: &QueryParams) -> Result<Self, RqxCoreError> {
-        Self::compose(
-            Some(self),
-            UrlComponents {
-                query: Some(params.to_string()),
-                ..UrlComponents::default()
-            },
-        )
-    }
-
-    pub fn copy_with(
-        &self,
-        kwargs: HashMap<String, Option<UrlComponentValue>>,
-    ) -> Result<Self, RqxCoreError> {
-        if kwargs.is_empty() {
-            return Ok(self.clone());
-        }
-        let components = UrlComponents::from_hash_map(kwargs)?;
-        Self::compose(Some(self), components)
+    pub fn masked(&self) -> String {
+        self.inner
+            .mask_password()
+            .replace_password("[secure]")
+            .to_string()
     }
 
     pub fn copy_set_param(
@@ -263,7 +231,9 @@ impl UrlReference {
         key: &str,
         value: Option<ScalarValue>,
     ) -> Result<Self, RqxCoreError> {
-        self.with_params(&self.params().set(key, value.to_query_param()))
+        let mut query_params = self.params();
+        query_params = query_params.set(key, value.map(|v| v.to_string()).unwrap_or_default());
+        self.copy_with_params(query_params)
     }
 
     pub fn copy_add_param(
@@ -271,163 +241,231 @@ impl UrlReference {
         key: &str,
         value: Option<ScalarValue>,
     ) -> Result<Self, RqxCoreError> {
-        self.with_params(&self.params().add(key, value.to_query_param()))
+        let mut query_params = self.params();
+        query_params = query_params.add(key, value.map(|v| v.to_string()).unwrap_or_default());
+        self.copy_with_params(query_params)
     }
 
     pub fn copy_remove_param(&self, key: &str) -> Result<Self, RqxCoreError> {
-        self.with_params(&self.params().remove(key))
+        let mut query_params = self.params();
+        query_params = query_params.remove(key);
+        self.copy_with_params(query_params)
     }
 
     pub fn copy_merge_params(&self, params: Option<QueryParams>) -> Result<Self, RqxCoreError> {
+        let mut query_params = self.params();
         match params {
-            Some(params) => self.with_params(&self.params().merge(&params)),
-            None => Ok(self.clone()),
+            Some(p) => {
+                query_params = query_params.merge(&p);
+            }
+            None => return Ok(self.clone()),
         }
+        self.copy_with_params(query_params)
     }
 
-    pub fn masked(&self) -> String {
-        let text = self.to_string();
-        match UriReferenceStr::new(&text) {
-            Ok(reference) => reference
-                .mask_password()
-                .replace_password("[secure]")
-                .to_string(),
-            Err(_) => text,
+    fn copy_with_params(&self, query_params: QueryParams) -> Result<Self, RqxCoreError> {
+        let mut builder = Builder::from(self.inner.as_slice());
+        let query_params_string = query_params.to_string();
+        if query_params_string.is_empty() {
+            builder.unset_query();
+        } else {
+            builder.query(&query_params_string);
         }
+        let built = builder.build::<UriReferenceStr>()?.to_string();
+        Ok(Self::new(&built)?)
     }
 
-    /// Resolve a reference against this URL. An absolute argument wins outright.
-    pub fn join(&self, other: &str) -> Result<Self, RqxCoreError> {
-        // An empty reference resolves to the base as it stands, fragment and
-        // all — what httpx and `urllib.parse.urljoin` both do. `Url::join`
-        // drops the fragment here.
-        if other.is_empty() {
-            return Ok(self.clone());
-        }
-        match self {
-            Self::Absolute(url) => Ok(Self::Absolute(
-                url.join(other).map_err(|e| Self::invalid(other, &e))?,
-            )),
-            Self::Relative(reference) => Self::join_relative(reference, other),
-        }
-    }
+    pub fn copy_with(&self, url_components: UrlComponents) -> Result<Self, RqxCoreError> {
+        let UrlComponents {
+            scheme,
+            username,
+            password,
+            host,
+            port,
+            path,
+            query,
+            fragment,
+            ..
+        } = url_components;
 
-    /// RFC 3986 §5.3: an argument carrying its own scheme or authority
-    /// replaces this reference outright. Anything else merges against it, on
-    /// a borrowed absolute base — resolution needs one — that the result is
-    /// then taken back off. `.invalid` is reserved by RFC 2606.
-    fn join_relative(reference: &UriRelativeStr, other: &str) -> Result<Self, RqxCoreError> {
-        const ANCHOR: &str = "http://rqx.invalid";
+        let mut builder = Builder::from(self.inner.as_slice());
 
-        if Url::parse(other).is_ok() || other.starts_with("//") {
-            return Self::parse(other);
-        }
-
-        // The query is anchored too: RFC 3986 §5.3 keeps the base's query for
-        // an empty or fragment-only reference.
-        let path = reference.path_str();
-        let mut anchored_base = format!("{ANCHOR}/{}", path.trim_start_matches('/'));
-        if let Some(query) = reference.query_str() {
-            anchored_base.push('?');
-            anchored_base.push_str(query);
-        }
-        let anchored =
-            Url::parse(&anchored_base).map_err(|e| Self::invalid(reference.as_str(), &e))?;
-        let joined = anchored.join(other).map_err(|e| Self::invalid(other, &e))?;
-        let tail = joined
-            .as_str()
-            .strip_prefix(ANCHOR)
-            .unwrap_or_else(|| joined.as_str());
-
-        // The receiver's own authority survives; without one, the result is
-        // rooted only if either side was.
-        let rebuilt = match reference.authority_str() {
-            Some(authority) => format!("//{authority}{tail}"),
-            None if path.starts_with('/') || other.starts_with('/') => tail.to_owned(),
-            None => tail.trim_start_matches('/').to_owned(),
+        if let Some(s) = &scheme {
+            builder.scheme(s);
         };
-        Self::parse(&rebuilt)
-    }
 
-    /// Rebuild from components, letting the parser do the encoding.
-    pub fn compose(base: Option<&Self>, components: UrlComponents) -> Result<Self, RqxCoreError> {
-        let current = |read: fn(&Self) -> &str| base.map(read).unwrap_or_default().to_owned();
+        match (&username, &password) {
+            (Some(u), Some(p)) => builder.userinfo((u.as_str(), p.as_str())),
+            (Some(u), None) => builder.userinfo((u.as_str(), self.password())),
+            (None, Some(p)) => builder.userinfo((self.username(), p.as_str())),
+            (None, None) => {}
+        }
 
-        let scheme = components.scheme.unwrap_or_else(|| current(Self::scheme));
-        let username = components
-            .username
-            .unwrap_or_else(|| current(Self::username));
-        let password = components
-            .password
-            .unwrap_or_else(|| current(Self::password));
-        let host = components
-            .host
-            .unwrap_or_else(|| current(Self::encoded_host));
-        let port = components.port.unwrap_or_else(|| base.and_then(Self::port));
-        let path = components
-            .path
-            .unwrap_or_else(|| current(Self::encoded_path));
-        let query = components.query.unwrap_or_else(|| current(Self::query));
-        let fragment = components
-            .fragment
-            .unwrap_or_else(|| current(Self::fragment));
+        if let Some(h) = &host {
+            builder.host(&h);
+        };
 
-        let mut composed = String::new();
-        if !host.is_empty() {
-            if !scheme.is_empty() {
-                composed.push_str(&scheme);
-                composed.push(':');
-            }
-            composed.push_str("//");
-            if !username.is_empty() || !password.is_empty() {
-                composed.push_str(&username);
-                if !password.is_empty() {
-                    composed.push(':');
-                    composed.push_str(&password);
+        let port_value = port.map(|p| p.to_string());
+        if port.is_some() {
+            match &port_value {
+                Some(p) => {
+                    builder.port(p);
                 }
-                composed.push('@');
-            }
-            composed.push_str(&host);
-            if let Some(port) = port {
-                composed.push(':');
-                composed.push_str(&port.to_string());
-            }
-            if !path.is_empty() && !path.starts_with('/') {
-                composed.push('/');
+                None => {
+                    builder.unset_port();
+                }
             }
         }
-        composed.push_str(&path);
-        if !query.is_empty() {
-            composed.push('?');
-            composed.push_str(&query);
+
+        if let Some(p) = &path {
+            builder.path(p);
         }
-        if !fragment.is_empty() {
-            composed.push('#');
-            composed.push_str(&fragment);
-        }
-        Self::parse(&composed)
+
+        if let Some(q) = &query {
+            if q.is_empty() {
+                builder.unset_query();
+            } else {
+                builder.query(q);
+            }
+        };
+
+        if let Some(f) = &fragment {
+            if f.is_empty() {
+                builder.unset_fragment();
+            } else {
+                builder.fragment(f);
+            }
+        };
+        let built = builder.build::<IriReferenceStr>()?;
+        Ok(Self::new(&built.to_string())?)
     }
 }
 
-impl fmt::Display for UrlReference {
+impl fmt::Display for UrlRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Absolute(url) => f.write_str(url.as_str()),
-            Self::Relative(reference) => f.write_str(reference.as_str()),
-        }
+        f.write_str(self.as_str())
     }
 }
 
-impl Eq for UrlReference {}
+impl Eq for UrlRef {}
 
-impl PartialEq for UrlReference {
+impl PartialEq for UrlRef {
     fn eq(&self, other: &Self) -> bool {
         self.to_string() == other.to_string()
     }
 }
 
-impl Hash for UrlReference {
+impl Hash for UrlRef {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.to_string().hash(state);
+    }
+}
+
+impl TryFrom<&url::Url> for UrlRef {
+    type Error = RqxCoreError;
+
+    /// Method for getting us from a reqwest Url to the UrlRef::Absolute type.
+    ///
+    /// This should essentially never fail because reqwest returns valid urls.
+    /// Will require property testing as unit tests would like not catch errors.
+    fn try_from(value: &Url) -> Result<Self, Self::Error> {
+        Self::new(value.as_str())
+    }
+}
+
+impl TryFrom<UrlComponents> for UrlRef {
+    type Error = RqxCoreError;
+
+    fn try_from(components: UrlComponents) -> Result<Self, Self::Error> {
+        let UrlComponents {
+            scheme,
+            username,
+            password,
+            host,
+            port,
+            path,
+            query,
+            fragment,
+        } = components;
+        let username = username.unwrap_or_default();
+        let password = password.filter(|p| !p.is_empty());
+
+        let mut builder = Builder::new();
+        if let Some(s) = &scheme {
+            builder.scheme(s);
+        }
+        if !username.is_empty() || password.is_some() {
+            builder.userinfo((username.as_str(), password.as_deref()));
+        }
+        if let Some(h) = &host {
+            builder.host(h);
+        }
+        if let Some(p) = port {
+            builder.port(p);
+        }
+        if let Some(p) = &path {
+            builder.path(p);
+        }
+        if let Some(q) = query.as_deref().filter(|q| !q.is_empty()) {
+            builder.query(q);
+        }
+        if let Some(f) = fragment.as_deref().filter(|f| !f.is_empty()) {
+            builder.fragment(f);
+        }
+        Self::new(&builder.build::<IriReferenceStr>()?.to_string())
+    }
+}
+
+/// A BaseUrl in the httpx sense is something that can be set on the client,
+/// and must be an absolute Url.
+///
+/// So we maintain that this will enforce an absolute Url but get all of the benefits
+/// of being a UrlRef type.
+#[derive(Clone)]
+pub struct BaseUrl(UrlRef);
+
+impl BaseUrl {
+    pub fn new(url: UrlRef) -> Result<Self, RqxCoreError> {
+        // First check, base URLs must be absolute.
+        if !url.is_absolute_url() {
+            return Err(RqxCoreError::InvalidURL(format!(
+                "Base URL must be absolute, but got relative: {}",
+                url.as_str()
+            )));
+        }
+        // If the base url already ends with a slash, then we can return it.
+        if url.inner.path_str().ends_with('/') {
+            return Ok(Self(url));
+        }
+
+        // Create the new url with a slash and return that.
+        let url_with_slash = format!("{}/", url.inner.path_str());
+        let url_ref_with_slash = url.copy_with(UrlComponents {
+            path: Some(url_with_slash),
+            ..Default::default()
+        })?;
+        Ok(Self(url_ref_with_slash))
+    }
+
+    /// Method for merging UrlRefs and converting from the IRI Uri string to a
+    /// reqwest-compatible Url.
+    ///
+    /// Keeping things simple, we'll follow this logic path:
+    /// 1. If base is absolute and relative reference is absolute, the relative
+    /// reference fully replaces.
+    /// 2. If base is absolute and relative reference is relative, join them.
+    /// 3. If base is relative, always err.
+    pub fn merge(&self, url: &UrlRef) -> Result<Url, RqxCoreError> {
+        if url.is_absolute_url() {
+            return url.to_url();
+        }
+        // Since url is a valid UrlRef, and we've already confirmed above that its not
+        // absolute, it is guaranteed to be relative.
+        let relative = UrlRef::new(&format!("./{}", url.raw_path().trim_start_matches('/')))?;
+        self.0.join(&relative)?.to_url()
+    }
+
+    pub fn as_url_ref(&self) -> &UrlRef {
+        &self.0
     }
 }

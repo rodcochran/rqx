@@ -8,11 +8,10 @@ use encoding_rs::Encoding;
 use http::StatusCode;
 use mime::Mime;
 use reqwest::Response;
+use url::Url;
 
 use super::error::*;
 use super::headers::Headers;
-
-use crate::url::reference::UrlReference;
 
 /// Headers received, body unread. Everything known before the body — status,
 /// headers, cookies, retry telemetry, elapsed — lives in `parts`. `read` buffers
@@ -73,7 +72,7 @@ impl BufferedResponse {
 pub struct ResponseParts {
     pub status_code: u16,
     pub headers: Headers,
-    pub url: UrlReference,
+    pub url: Url,
     pub elapsed: Duration,
     pub num_retries: u32,
     pub retry_history: Vec<(String, f64)>,
@@ -223,7 +222,7 @@ impl From<&Response> for ResponseParts {
         ResponseParts {
             status_code: response.status().as_u16(),
             headers: Headers::from_header_map(response.headers().clone()),
-            url: UrlReference::from_url(response.url().clone()),
+            url: response.url().clone(),
             elapsed: Duration::ZERO,
             num_retries: 0,
             retry_history: Vec::new(),
