@@ -225,14 +225,12 @@ impl<'a> TryFrom<&'a str> for UrlComponents {
     /// 4. It must be sendable through reqwest
     fn try_from(value: &str) -> Result<Self, RqxCoreError> {
         let mut parser = UrlParser::new(value);
-
         parser.split_and_attach_fragment();
         parser.split_and_attach_query();
         parser.split_and_attach_scheme();
         parser.split_and_attach_path();
         parser.split_and_attach_authority_info();
         parser.split_and_attach_host_and_port()?;
-
         return Ok(parser.url_components);
     }
 }
@@ -303,8 +301,7 @@ impl<'a> UrlParser<'a> {
 
         match self.raw_str.split_once('?') {
             Some(s) => {
-                self.url_components
-                    .with_query(&Some(UrlComponentValue::from(s.1)));
+                self.url_components.query = Some(s.1.to_owned());
                 self.raw_str = s.0;
                 self.query_parsed = true;
             }
@@ -332,8 +329,7 @@ impl<'a> UrlParser<'a> {
             // A colon after a slash belongs to the path, not the scheme.
             Some(s) if !s.0.is_empty() && !s.0.contains('/') => {
                 self.raw_str = s.1;
-                self.url_components
-                    .with_scheme(&Some(UrlComponentValue::from(s.0)));
+                self.url_components.scheme = Some(s.0.to_owned());
                 self.scheme_parsed = true;
             }
             _ => {
@@ -360,17 +356,13 @@ impl<'a> UrlParser<'a> {
             Some(r) => {
                 let path_start_index = r.find('/').unwrap_or(r.len());
                 let (authority, path) = r.split_at(path_start_index);
-
-                self.url_components
-                    .with_path(&Some(UrlComponentValue::from(path)));
-
+                self.url_components.path = Some(path.to_owned());
                 self.raw_str = authority;
                 self.path_parsed = true;
             }
             None => {
                 let path = self.raw_str;
-                self.url_components
-                    .with_path(&Some(UrlComponentValue::from(path)));
+                self.url_components.path = Some(path.to_owned());
                 self.raw_str = "";
                 self.path_parsed = true;
             }
@@ -395,14 +387,11 @@ impl<'a> UrlParser<'a> {
             Some((userinfo, host_port)) => {
                 match userinfo.split_once(':') {
                     Some((u, p)) => {
-                        self.url_components
-                            .with_username(&Some(UrlComponentValue::from(u)));
-                        self.url_components
-                            .with_password(&Some(UrlComponentValue::from(p)));
+                        self.url_components.username = Some(u.to_owned());
+                        self.url_components.password = Some(p.to_owned());
                     }
                     None => {
-                        self.url_components
-                            .with_username(&Some(UrlComponentValue::from(userinfo)));
+                        self.url_components.username = Some(userinfo.to_owned());
                     }
                 };
                 self.raw_str = host_port;
@@ -447,8 +436,14 @@ impl<'a> UrlParser<'a> {
                 };
 
                 let port = if !raw_port.is_empty() {
-                    let trimmed: String = raw_port.chars().filter(char::is_ascii_digit).collect();
-                    let parsed_port = trimmed.parse::<u16>().map_err(|e| {
+                    if !raw_port.chars().all(|c| c.is_ascii_digit()) {
+                        return Err(RqxCoreError::InvalidURL(format!(
+                            "Invalid port: '{}'",
+                            raw_port
+                        )));
+                    }
+
+                    let parsed_port = raw_port.parse::<u16>().map_err(|e| {
                         RqxCoreError::InvalidURL(format!(
                             "Could not parse port into valid u16, {}",
                             e
@@ -459,28 +454,18 @@ impl<'a> UrlParser<'a> {
                     None
                 };
 
-                match (host, port) {
-                    (Some(h), Some(p)) => {
-                        self.url_components
-                            .with_host(&Some(UrlComponentValue::from(h)));
-                        self.url_components
-                            .with_port(&Some(UrlComponentValue::Int(p)))?;
-                    }
-                    (Some(h), None) => {
-                        self.url_components
-                            .with_host(&Some(UrlComponentValue::from(h)));
-                    }
-                    (None, Some(p)) => {
-                        self.url_components
-                            .with_port(&Some(UrlComponentValue::Int(p)))?;
-                    }
-                    _ => {}
+                if let Some(h) = host {
+                    self.url_components.host = Some(h.to_owned());
+                };
+
+                if let Some(p) = port {
+                    self.url_components.port = Some(Some(p.to_owned()));
                 }
+
                 self.host_and_port_parsed = true;
             }
             None => {
-                self.url_components
-                    .with_host(&Some(UrlComponentValue::from(self.raw_str)));
+                self.url_components.host = Some(self.raw_str.to_owned());
                 self.host_and_port_parsed = true;
             }
         }
