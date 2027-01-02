@@ -1,4 +1,7 @@
 use bytes::Bytes;
+use percent_encoding::{
+    AsciiSet, CONTROLS, percent_decode_str, percent_encode, utf8_percent_encode,
+};
 use std::collections::HashMap;
 
 use crate::error::*;
@@ -272,13 +275,59 @@ impl<'a> UrlParser<'a> {
 
         match self.raw_str.split_once('#') {
             Some(s) => {
-                self.url_components.fragment = Some(s.1.to_owned());
+                // self.url_components.fragment = Some(s.1.to_owned());
+                self.url_components.fragment = Some(Self::encode_fragment(s.1));
                 self.raw_str = s.0;
                 self.fragment_parsed = true;
             }
             None => {
                 self.fragment_parsed = true;
             }
+        }
+    }
+
+    fn encode_fragment(raw: &str) -> String {
+        const ASCII_CHARACTERS_TO_PERCENT_ENCODE_IN_FRAGMENT: &AsciiSet = &CONTROLS
+            .add(b' ')
+            .add(b'"')
+            .add(b'#')
+            .add(b'<')
+            .add(b'>')
+            .add(b'[')
+            .add(b'\\')
+            .add(b']')
+            .add(b'^')
+            .add(b'`')
+            .add(b'{')
+            .add(b'|')
+            .add(b'}');
+
+        let replaced = Self::replace_bare_percents_with_percent_25(raw);
+        utf8_percent_encode(&replaced, ASCII_CHARACTERS_TO_PERCENT_ENCODE_IN_FRAGMENT).to_string()
+    }
+
+    /// Turns "100%" into "100%25", and leaves "%20" alone.
+    /// Method for taking a raw string and replacing raw percent chars
+    /// with %25 for encoding, but doesnot replace already-encoded.
+    /// Ex:
+    /// "100%" becomes "100%25"
+    /// "%20" is left unchanged
+    fn replace_bare_percents_with_percent_25(raw: &str) -> String {
+        let mut replaced = String::new();
+        for (i, c) in raw.char_indices() {
+            replaced.push(c);
+            if c == '%' && !Self::starts_with_percent_and_two_hex_digits(&raw[i..]) {
+                replaced.push_str("25");
+            }
+        }
+        replaced
+    }
+
+    /// True if the text starts with a `%` and two hex digits, like "%20".
+    fn starts_with_percent_and_two_hex_digits(text: &str) -> bool {
+        match text.as_bytes() {
+            [b'%', first, second, ..] => first.is_ascii_hexdigit() && second.is_ascii_hexdigit(),
+            _ => false,
         }
     }
 
@@ -297,7 +346,7 @@ impl<'a> UrlParser<'a> {
 
         match self.raw_str.split_once('?') {
             Some(s) => {
-                self.url_components.query = Some(s.1.to_owned());
+                self.url_components.query = Some(Self::encode_query(s.1));
                 self.raw_str = s.0;
                 self.query_parsed = true;
             }
@@ -307,14 +356,35 @@ impl<'a> UrlParser<'a> {
         }
     }
 
+    fn encode_query(raw: &str) -> String {
+        const ASCII_CHARACTERS_TO_PERCENT_ENCODE_IN_QUERY: &AsciiSet = &CONTROLS
+            .add(b' ')
+            .add(b'"')
+            .add(b'#')
+            .add(b'\'')
+            .add(b'<')
+            .add(b'>')
+            .add(b'[')
+            .add(b'\\')
+            .add(b']')
+            .add(b'^')
+            .add(b'`')
+            .add(b'{')
+            .add(b'|')
+            .add(b'}');
+
+        let replaced = Self::replace_bare_percents_with_percent_25(raw);
+        utf8_percent_encode(&replaced, ASCII_CHARACTERS_TO_PERCENT_ENCODE_IN_QUERY).to_string()
+    }
+
     /// Part 3 of state machine.
     /// before function
     ///     "http://bob:pw@x.com:80/a b"
     /// after:
     ///     "//bob:pw@x.com:80/a b"
-    fn split_and_attach_scheme(&mut self) {
+    fn split_and_attach_scheme(&mut self) -> Result<(), RqxCoreError> {
         if self.scheme_parsed {
-            return;
+            return Ok(());
         }
 
         if !self.query_parsed {
@@ -325,13 +395,27 @@ impl<'a> UrlParser<'a> {
             // A colon after a slash belongs to the path, not the scheme.
             Some(s) if !s.0.is_empty() && !s.0.contains('/') => {
                 self.raw_str = s.1;
-                self.url_components.scheme = Some(s.0.to_owned());
+                self.url_components.scheme = Some(Self::lowercase_and_validate_scheme(s.0)?);
                 self.scheme_parsed = true;
             }
             _ => {
                 self.scheme_parsed = true;
             }
         }
+        Ok(())
+    }
+
+    /// Lowercases the scheme, so "HTTP" becomes "http". Errors if it isn't a valid scheme.
+    fn lowercase_and_validate_scheme(raw: &str) -> Result<String, RqxCoreError> {
+        let starts_with_a_letter = raw.starts_with(|c: char| c.is_ascii_alphabetic());
+
+        for c in raw.chars() {
+            let is_allowed = c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.';
+            if !is_allowed || !starts_with_a_letter {
+                return Err(RqxCoreError::InvalidURL(format!("Invalid scheme: '{raw}'")));
+            }
+        }
+        Ok(raw.to_ascii_lowercase())
     }
 
     /// Part 4 of state machine.
@@ -422,16 +506,11 @@ impl<'a> UrlParser<'a> {
         match self.raw_str[after_ipv6_index..].find(':') {
             Some(i) => {
                 let colon = after_ipv6_index + i;
-
                 let (raw_host, raw_port) = (&self.raw_str[..colon], &self.raw_str[colon + 1..]);
-
-                let host = if !raw_host.is_empty() {
-                    Some(raw_host)
-                } else {
-                    None
-                };
-
-                let port = if !raw_port.is_empty() {
+                if !raw_host.is_empty() {
+                    self.url_components.host = Some(raw_host.to_owned());
+                }
+                if !raw_port.is_empty() {
                     if !raw_port.chars().all(|c| c.is_ascii_digit()) {
                         return Err(RqxCoreError::InvalidURL(format!(
                             "Invalid port: '{}'",
@@ -445,18 +524,8 @@ impl<'a> UrlParser<'a> {
                             e
                         ))
                     })?;
-                    Some(parsed_port)
-                } else {
-                    None
+                    self.url_components.port = Some(parsed_port.to_owned());
                 };
-
-                if let Some(h) = host {
-                    self.url_components.host = Some(h.to_owned());
-                };
-
-                if let Some(p) = port {
-                    self.url_components.port = Some(p.to_owned());
-                }
 
                 self.host_and_port_parsed = true;
             }
